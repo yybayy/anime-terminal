@@ -1,32 +1,40 @@
+<p align="center">
+  <b>English</b> | <a href="README.tr.md">Türkçe</a>
+</p>
+
 # anime-terminal
 
-Türkçe altyazılı animeleri terminalden aramak, kalite ve dosya boyutlarını görmek, bilgisayara veya doğrudan USB belleğe indirmek için geliştirilmiş etkileşimli bir komut satırı aracı (TUI).
+An interactive terminal user interface (TUI) for searching Turkish-subtitled anime, comparing quality and file sizes across multiple sources, and downloading episodes directly to your computer or a USB drive.
 
-## Özellikler
+<p align="center">
+  <img src="assets/screenshot.jpg" alt="anime-terminal screenshot" width="850" />
+</p>
 
-- **Birleşik katalog ve eş zamanlı arama:** Birden fazla kaynağı (Adonis Fansub, Anime Deposu) tek listede birleştirir.
-- **Yazdıkça arama ve otomatik tamamlama:** Yazım hatalarını tolere eder (örn. `one puch` → `One Punch Man`).
-- **Otomatik güncelleme:** Açık katalog belirli aralıklarla yenilenir; yeni eklenen veya güncellenen içerikler işaretlenir.
-- **Kalite ve boyut bilgisi:** Bölüm ve dosya bazında çözünürlük ve boyut bilgilerini gösterir.
-- **Otomatik USB algılama:** Takılı USB belleği algılar; indirme sırasında bilgisayara mı yoksa doğrudan USB'ye mi indirileceğini sorar. Boş alan ve FAT32 dosya boyutu kontrolü yapar.
-- **Kaldığı yerden devam:** Destekleyen sunucularda yarım kalan indirmelere devam eder, önceden indirilen dosyaları atlar.
-- **Modern terminal arayüzü:** `curses` tabanlı renkli, çerçeveli, fare destekli ve sabit ekranlı TUI.
+## Features
 
-## Gereksinimler
+- **Unified catalog & simultaneous search:** Merges multiple sources (Adonis Fansub, Anime Deposu) into a single list.
+- **Live search & fuzzy autocomplete:** Tolerates typos as you type (e.g. `one puch` → `One Punch Man`).
+- **Auto-refresh:** Periodically updates the catalog and highlights newly added or updated entries.
+- **Quality & size info:** Displays resolution and file size per episode and source.
+- **Automatic USB detection (Linux & Windows):** Detects plugged-in USB drives and lets you download directly to them with free-space and FAT32 4 GiB checks.
+- **Resume support:** Resumes interrupted downloads when supported by the server and skips already-downloaded files.
+- **Modern terminal UI:** Fixed-screen `curses` TUI with colors, borders, and mouse support.
 
-- Python 3.10+ (veya [Releases](https://github.com/yybayy/anime-terminal/releases) sayfasından hazır çalıştırılabilir dosya)
-- Linux veya Windows
-- Paketler: `requests`, `beautifulsoup4` (Windows için ayrıca `windows-curses`)
+## Requirements
 
-## Kurulum
+- Python 3.10+ (or a prebuilt binary from [Releases](https://github.com/yybayy/anime-terminal/releases))
+- Linux or Windows
+- Packages: `requests`, `beautifulsoup4` (plus `windows-curses` on Windows)
 
-### Hazır çalıştırılabilir dosya (Önerilen)
+## Installation
 
-[Releases](https://github.com/yybayy/anime-terminal/releases) sayfasından sistemine uygun dosyayı indir:
+### Prebuilt Binary (Recommended)
+
+Download the latest binary for your OS from [Releases](https://github.com/yybayy/anime-terminal/releases):
 - **Windows:** `anime.exe`
 - **Linux:** `anime-linux`
 
-### Kaynak koddan
+### From Source
 
 ```bash
 git clone https://github.com/yybayy/anime-terminal.git
@@ -37,31 +45,31 @@ cp anime ~/.local/bin/anime
 chmod +x ~/.local/bin/anime
 ```
 
-## Kullanım
+## Usage
 
 ```bash
 anime
 ```
 
-Doğrudan bir anime adıyla açmak için:
+Open directly with a search query:
 
 ```bash
 anime "Attack on Titan"
 ```
 
-### Temel Tuşlar
+### Keyboard Shortcuts
 
-| Tuş | Görev |
+| Key | Action |
 | --- | --- |
-| `Tab` | Anime adını tamamla |
-| `↑` / `↓` | Listede gezin |
-| `Enter` | Aç veya devam et |
-| `Boşluk` | Bölümü işaretle |
-| `A` | Tüm bölümleri seç |
-| `F5` | Kataloğu yenile |
-| `Esc` | Geri dön |
-| `F10` | Çıkış |
+| `Tab` | Autocomplete anime title |
+| `↑` / `↓` | Navigate list |
+| `Enter` | Open / continue |
+| `Space` | Toggle episode selection |
+| `A` | Select all episodes |
+| `F5` | Refresh catalog |
+| `Esc` | Go back |
+| `F10` | Quit |
 
-## Yasal Uyarı
+## Disclaimer
 
-Bu araç yalnızca herkese açık bağlantıları tarayan bir terminal arayüzüdür; kendi bünyesinde herhangi bir video dosyası barındırmaz. Üçüncü taraf kaynakların dağıtım izinleri ve dosya içerikleri bu proje tarafından doğrulanmamaktadır.
+This tool is only a terminal interface for browsing publicly accessible links; it does not host any video files. Distribution permissions and third-party file contents are not verified by this project.
