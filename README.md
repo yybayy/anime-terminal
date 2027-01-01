@@ -14,11 +14,19 @@ Türkçe altyazılı animeleri terminalden aramak, kalite ve dosya boyutlarını
 
 ## Gereksinimler
 
-- Python 3.10+
-- Linux (USB algılama özellikleri Linux ortamı içindir)
-- Paketler: `requests`, `beautifulsoup4`
+- Python 3.10+ (veya [Releases](https://github.com/yybayy/anime-terminal/releases) sayfasından hazır çalıştırılabilir dosya)
+- Linux veya Windows
+- Paketler: `requests`, `beautifulsoup4` (Windows için ayrıca `windows-curses`)
 
 ## Kurulum
+
+### Hazır çalıştırılabilir dosya (Önerilen)
+
+[Releases](https://github.com/yybayy/anime-terminal/releases) sayfasından sistemine uygun dosyayı indir:
+- **Windows:** `anime.exe`
+- **Linux:** `anime-linux`
+
+### Kaynak koddan
 
 ```bash
 git clone https://github.com/yybayy/anime-terminal.git
