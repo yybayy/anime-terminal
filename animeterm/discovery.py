@@ -1,0 +1,111 @@
+"""Conservative grouping: never merge titles by fuzzy score."""
+
+import io
+import re
+import threading
+import time
+from functools import lru_cache
+
+from .core import get
+
+
+@lru_cache(maxsize=4096)
+def series(title):
+    # Keep years, remakes and film suffixes. Only explicit episode markers
+    # or a season followed by an episode are safe to strip.
+    title = re.sub(r"^\[(?:English Sub|Eng Sub|SubsPlease)\]\s*", "", title, flags=re.I)
+    parts = re.split(
+        r"(?i)(?:^|[\s\-#_])(?:s\d{1,2}\s*e|ep(?:isode)?\.?\s*|e(?=\d{2,3}\b)|season\s+\d+\s+episode\s*)\d{1,4}\b",
+        title,
+        maxsplit=1,
+    )
+    base = re.sub(
+        r"(?i)\s*[\[(]?(?:english sub(?:titles|bed)?|eng subs?)[\])]?$", "", parts[0]
+    ).strip(" -_")
+    base = re.sub(r"(?i)\s+season\s+\d+$", "", base).strip()
+    return base if len(base) >= 4 else title
+
+
+def groups(rows):
+    result = {}
+    for a in rows:
+        key = re.sub(r"[ ._\-]+", " ", series(a.title).casefold()).strip()
+        result.setdefault(key, []).append(a)
+    return result
+
+
+def hints(name):
+    audio = re.findall(r"(?i)\b(?:FLAC|AAC|DTS(?:-HD)?|TrueHD|E-?AC-?3|Opus)\b", name)
+    channels = re.search(r"\b[1257]\.[01]\b", name)
+    hdr = re.search(r"(?i)\b(HDR10\+?|HDR|Dolby Vision|HLG)\b", name)
+    return (
+        " · ".join(
+            dict.fromkeys(
+                [a.upper() for a in audio] + [x[0] for x in (channels, hdr) if x]
+            )
+        )
+        or "?"
+    )
+
+
+class Covers:
+    """Load one small source thumbnail at a time, on demand."""
+
+    def __init__(self):
+        self.cache = {}
+        self.busy = False
+        self.changed = threading.Event()
+        self.key = None
+        self.when = 0
+
+    def preview(self, a):
+        if not a or not a.cover:
+            return None
+        url = a.cover
+        if url != self.key:
+            self.key = url
+            self.when = time.monotonic() + 0.45
+        if url not in self.cache and not self.busy and time.monotonic() > self.when:
+            self.busy = True
+            threading.Thread(target=self._read, args=(url,), daemon=True).start()
+        return self.cache.get(url)
+
+    def _read(self, url):
+        pixels = None
+        try:
+            from PIL import Image
+
+            if not url.startswith(
+                (
+                    "https://i0.wp.com/adonisfansub.com/",
+                    "https://adonisfansub.com/wp-content/",
+                )
+            ):
+                return
+            with get(url, stream=True) as response:
+                data = response.raw.read(900001)
+                if len(data) > 900000:
+                    return
+            with Image.open(io.BytesIO(data)) as im:
+                if im.width * im.height > 4000000:
+                    return
+                im = im.convert("RGB").resize((16, 11))
+                pixels = [
+                    [
+                        16
+                        + sum(
+                            round(c / 51) * w
+                            for c, w in zip(im.getpixel((x, y)), (36, 6, 1))
+                        )
+                        for x in range(16)
+                    ]
+                    for y in range(11)
+                ]
+        except Exception:
+            pass
+        finally:
+            if len(self.cache) > 80:
+                self.cache.clear()
+            self.cache[url] = pixels
+            self.changed.set()
+            self.busy = False

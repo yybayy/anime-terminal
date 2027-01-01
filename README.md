@@ -1,75 +1,77 @@
-<p align="center">
-  <b>English</b> | <a href="README.tr.md">Türkçe</a>
-</p>
+[English](README.md) · [Türkçe](README.tr.md)
 
-# anime-terminal
+# Anime Terminal
 
-An interactive terminal user interface (TUI) for searching Turkish-subtitled anime, comparing quality and file sizes across multiple sources, and downloading episodes directly to your computer or a USB drive.
+Search anime catalogs, compare editions and queue episodes for a computer or USB drive. A keyboard and mouse interface for Linux and Windows.
 
-<p align="center">
-  <img src="assets/screenshot.png" alt="anime-terminal screenshot" width="850" />
-</p>
+## First download
 
-## Features
-
-- **Unified catalog & simultaneous search:** Merges multiple sources (Adonis Fansub, Anime Deposu) into a single list.
-- **Live search & fuzzy autocomplete:** Tolerates typos as you type (e.g. `one puch` → `One Punch Man`).
-- **Auto-refresh:** Periodically updates the catalog and highlights newly added or updated entries.
-- **Quality & size info:** Displays resolution and file size per episode and source.
-- **Automatic USB detection (Linux & Windows):** Detects plugged-in USB drives and lets you download directly to them with free-space and FAT32 4 GiB checks.
-- **Resume support:** Resumes interrupted downloads when supported by the server and skips already-downloaded files.
-- **Modern terminal UI:** Fixed-screen `curses` TUI with colors, borders, and mouse support.
-
-## Requirements
-
-- Python 3.10+ (or a prebuilt binary from [Releases](https://github.com/yybayy/anime-terminal/releases))
-- Linux or Windows
-- Packages: `requests`, `beautifulsoup4` (plus `windows-curses` on Windows)
-
-## Installation
-
-### Prebuilt Binary (Recommended)
-
-Download the latest binary for your OS from [Releases](https://github.com/yybayy/anime-terminal/releases):
-- **Windows:** `anime.exe`
-- **Linux:** `anime-linux`
-
-### From Source
-
-```bash
-git clone https://github.com/yybayy/anime-terminal.git
-cd anime-terminal
-python3 -m pip install -r requirements.txt
-mkdir -p ~/.local/bin
-cp anime ~/.local/bin/anime
-chmod +x ~/.local/bin/anime
-```
-
-## Usage
-
-```bash
-anime
-```
-
-Open directly with a search query:
-
-```bash
-anime "Attack on Titan"
-```
-
-### Keyboard Shortcuts
+1. Start typing a title. Try `one puch`, press **Tab** to complete, then **↑ ↓** and **Enter** to open a result.
+2. Choose an edition, source or folder when offered. Press **Enter** for one episode, **Space** to mark several or **A** for the open folder.
+3. Press **Enter** to choose a destination. Select a computer or USB drive, review the size, possible gaps and free space, then confirm with **Enter**.
+4. **Esc** returns to browsing while the queue runs. **F11** or **Ctrl+D** opens the queue. **Space** pauses or retries one job. **P** pauses all and **R** retries paused and failed jobs. Press **Enter** on a completed file for TV playback details.
 
 | Key | Action |
 | --- | --- |
-| `Tab` | Autocomplete anime title |
-| `↑` / `↓` | Navigate list |
-| `Enter` | Open / continue |
-| `Space` | Toggle episode selection |
-| `A` | Select all episodes |
-| `F5` | Refresh catalog |
-| `Esc` | Go back |
-| `F10` | Quit |
+| F1 · F2 | Help and text commands · change source from episode list |
+| F3 · F4 · F5 | Recent changes · known 1080p+ labels · refresh |
+| F6 · F7 | Turkish / English catalog · interface language |
+| F8 · F9 | Toggle star · favorites |
+| ← → · Esc · F10 | Page · clear or go back · exit |
 
-## Disclaimer
+Use an 80×24 terminal or expand to 135×36 for details and available cover previews. Some messages are only available in Turkish or English.
 
-This tool is only a terminal interface for browsing publicly accessible links; it does not host any video files. Distribution permissions and third-party file contents are not verified by this project.
+## Install from main
+
+Use Python 3.10+ and Git. [Release binaries](https://github.com/yybayy/anime-terminal/releases) can lag behind main.
+
+```sh
+git clone https://github.com/yybayy/anime-terminal.git
+cd anime-terminal
+```
+
+**Linux**
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python anime
+```
+
+**Windows PowerShell**
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe anime
+```
+
+Optional FFmpeg provides ffprobe for local stream inspection. Linux USB detection uses lsblk. Mount the drive in the file manager or install udisksctl.
+
+## Commands
+
+Use the virtual environment interpreter above for python.
+
+```sh
+python anime "One Punch"
+python anime --en --hd --liste
+python anime --favoriler -o "Anime"
+python anime --inspect "video.mkv"
+python anime --update
+python -m unittest discover -s tests -v
+python tools/build.py anime.pyz
+```
+
+Updates fast-forward a clean official main checkout. Opt in to updating on startup with `ANIME_AUTO_UPDATE=1`. Restart to load changes and rerun the pip step when requirements change. The Python zipapp requires the same dependencies and does not self-update.
+
+## Sources and limits
+
+Search Adonis Fansub, Anime Deposu, Internet Archive and Cinnet Fansub together in the Turkish catalog. The English index uses Internet Archive metadata. Turkish listings refresh about every two minutes and the English index every six hours. F5 bypasses the cache. A previous snapshot can be used during outages.
+
+Title grouping and episode gaps are estimates. Source and filename labels cannot verify subtitles, audio, native 4K or HDR. F4 excludes unknown quality. FFprobe inspects selected local files only. Burned-in text is not detected. Matching sidecars such as video.en.srt are listed.
+
+Transfers run one at a time and pause on exit. Resume depends on server support. Reopen the source if a link expires. FAT32 files must be smaller than 4 GiB. This project hosts no media and cannot verify third-party files or permissions. Download only content you are authorized to save.
+
+## Privacy and uninstall
+
+Close the app and remove its project directory and any launcher you installed. Local state under your home directory includes links, paths and queue history in .local/state/anime-terminal, catalogs in .cache/anime-terminal and .cache/adonis-anime, and preferences in .config/anime-terminal. XDG settings may override these paths. Remove those directories separately if desired. Downloaded files remain in your chosen destination.

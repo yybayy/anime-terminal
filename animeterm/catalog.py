@@ -1,0 +1,147 @@
+import json
+import os
+import queue
+import tempfile
+import threading
+import time
+from dataclasses import asdict
+from pathlib import Path
+
+from .adonis import catalog, episodes, sources
+from .archive import EXTRA, english_index, extra_quality, extra_rows, extra_videos
+from .core import CACHE_DIR, SITES, Anime, error, norm, provider, resolution, save_json
+from .depot import depo_catalog, depo_content, depo_view
+
+
+def catalog_changes(rows, site="adonis"):
+    """Compare public counts with the last successful run, without logging searches."""
+    base = Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache") / "adonis-anime"
+    cache = base / ("katalog.json" if site == "adonis" else site + ".json")
+    try:
+        previous = json.loads(cache.read_text(encoding="utf-8"))
+        if not isinstance(previous, dict):
+            previous = {}
+    except (OSError, ValueError):
+        previous = {}
+    current = {a.url: a.count for a in rows}
+    if current != previous:
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=base, mode="w", delete=False) as f:
+                json.dump(current, f)
+            os.replace(f.name, cache)
+        except OSError:
+            pass
+    return {url for url in current if previous and previous.get(url) != current[url]}
+
+
+def both_catalogs(force=False):
+    replies = queue.Queue()
+
+    def read(site, loader):
+        try:
+            path = CACHE_DIR / (site + ".json")
+            if not force and path.exists() and time.time() - path.stat().st_mtime < 115:
+                try:
+                    rows = [
+                        Anime(**a) for a in json.loads(path.read_text(encoding="utf8"))
+                    ]
+                    if rows:
+                        replies.put((site, rows))
+                        return
+                except (ValueError, TypeError, OSError):
+                    pass
+            rows = loader()
+            if rows:
+                try:
+                    save_json(path, [asdict(a) for a in rows])
+                except OSError:
+                    pass
+            replies.put((site, rows))
+        except Exception:
+            replies.put((site, []))
+
+    for site, loader in (("adonis", catalog), ("depo", depo_catalog)):
+        threading.Thread(target=read, args=(site, loader), daemon=True).start()
+    loaded = {}
+    deadline = time.monotonic() + 16
+    for _ in range(2):
+        try:
+            name, items = replies.get(timeout=max(0, deadline - time.monotonic()))
+            loaded[name] = items
+        except queue.Empty:
+            break
+    missing = [SITES[k] for k in ("adonis", "depo") if not loaded.get(k)]
+    for site in ("adonis", "depo"):
+        if not loaded.get(site):
+            try:
+                loaded[site] = [
+                    Anime(**a)
+                    for a in json.loads(
+                        (CACHE_DIR / (site + ".json")).read_text(encoding="utf8")
+                    )
+                ]
+            except (ValueError, TypeError, OSError):
+                pass
+    rows = loaded.get("adonis", []) + loaded.get("depo", [])
+    # Share aliases between matching titles so English searches find both.
+    aliases = {norm(a.title): (a.alt, a.terms) for a in loaded.get("adonis", [])}
+    rows.extend(extra_rows())
+    for a in rows:
+        if norm(a.title) in aliases:
+            alt, terms = aliases[norm(a.title)]
+            a.alt, a.terms = a.alt or alt, terms
+    return sorted(rows, key=lambda a: norm(a.title)), (
+        " · ".join(missing) + " açılamadı · F5" if missing else ""
+    )
+
+
+def quality_worker(a, replies):
+    try:
+        if provider(a) in EXTRA:
+            result = extra_quality(extra_videos(a))
+        elif provider(a) == "adonis":
+            result = resolution(quality for _, quality, _ in sources(a))
+        else:
+            folders, videos = depo_content(a.url)
+            result = resolution(
+                [v.name for v in videos] + [name for _, name, _ in folders]
+            )
+            if not videos and result == "Belirsiz":
+                result = "Klasör seç"
+    except Exception:
+        result = "Okunamadı"
+    replies.put((a.url, result))
+
+
+def fetch_view(mode, anime, source, out, english=False, force=False):
+    # Only the main thread draws. A view receives its own queue, so late
+    # replies cannot replace a different series or a newer selection.
+    try:
+        if mode == "catalog":
+            rows, warning = english_index(force) if english else both_catalogs(force)
+            out.put((mode, rows, warning))
+            return
+        elif provider(anime) in EXTRA:
+            videos = extra_videos(anime)
+            host = "Internet Archive" if provider(anime) == "ia" else "MediaFire"
+            out.put(("episodes", ((host, "", anime.url), videos), ""))
+            return
+        elif provider(anime) == "depo":
+            depo_view(mode, source, out)
+            return
+        else:
+            options = sources(anime)
+            if mode == "episodes":
+                if source not in options:
+                    same = [s for s in options if s[:2] == source[:2]]
+                    if len(same) != 1:
+                        out.put(("sources", options, "Kaynak değişti. Tekrar seç."))
+                        return
+                    source = same[0]
+                result = (source, episodes(source))
+            else:
+                result = options
+        out.put((mode, result, ""))
+    except Exception as e:
+        out.put((mode, None, error(e)))
