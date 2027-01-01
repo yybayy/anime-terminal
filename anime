@@ -26,6 +26,65 @@ import requests
 from bs4 import BeautifulSoup
 
 SITE = "https://adonisfansub.com/"
+LANG_ORDER = [("tr", "Türkçe"), ("en", "English"), ("es", "Español"), ("ru", "Русский"), ("zh", "中文 (Mandarin)")]
+LANGS = {
+    "tr": {
+        "search": "Arama", "status": "Durum", "details": "Detaylar", "summary": "Özet",
+        "search_ph": "Bir anime adı yaz…", "title_col": "Başlık", "source_col": "Kaynak", "quality_col": "Kalite",
+        "score": "Puan", "type": "Tür", "episodes": "Bölüm", "state": "Durum", "server": "Sunucu",
+        "pick_one": "Bir anime seç", "usb_none": "USB: yok", "refreshing": "Yenileniyor…",
+        "nav": "Gez", "page": "Sayfa", "back": "Geri", "refresh": "Yenile", "quit": "Çık", "lang": "Dil",
+        "open": "Animeyi aç", "complete": "Adı tamamla", "clear": "Aramayı sil", "stop": "Durdur",
+        "new": "Yeniler", "pick_target": "Hedefi seç", "start_dl": "İndirmeyi başlat",
+        "chg_target": "Hedefi değiştir", "cancel": "İptal", "lang_menu": "Dil Seç / Language",
+        "lang_hint": "↑↓ Seç · Enter Onayla · Esc İptal", "lang_changed": "Dil değiştirildi: ",
+    },
+    "en": {
+        "search": "Search", "status": "Status", "details": "Details", "summary": "Summary",
+        "search_ph": "Type an anime name…", "title_col": "Title", "source_col": "Source", "quality_col": "Quality",
+        "score": "Score", "type": "Type", "episodes": "Episodes", "state": "Status", "server": "Server",
+        "pick_one": "Select an anime", "usb_none": "USB: none", "refreshing": "Refreshing…",
+        "nav": "Move", "page": "Page", "back": "Back", "refresh": "Refresh", "quit": "Quit", "lang": "Lang",
+        "open": "Open", "complete": "Complete", "clear": "Clear", "stop": "Stop",
+        "new": "New", "pick_target": "Select target", "start_dl": "Start download",
+        "chg_target": "Change target", "cancel": "Cancel", "lang_menu": "Language / Dil Seç",
+        "lang_hint": "↑↓ Select · Enter Apply · Esc Cancel", "lang_changed": "Language set: ",
+    },
+    "es": {
+        "search": "Buscar", "status": "Estado", "details": "Detalles", "summary": "Resumen",
+        "search_ph": "Escribe un anime…", "title_col": "Título", "source_col": "Fuente", "quality_col": "Calidad",
+        "score": "Nota", "type": "Tipo", "episodes": "Episodios", "state": "Estado", "server": "Servidor",
+        "pick_one": "Elige un anime", "usb_none": "USB: no", "refreshing": "Actualizando…",
+        "nav": "Mover", "page": "Pág.", "back": "Atrás", "refresh": "Actualizar", "quit": "Salir", "lang": "Idioma",
+        "open": "Abrir", "complete": "Completar", "clear": "Limpiar", "stop": "Detener",
+        "new": "Nuevos", "pick_target": "Elegir destino", "start_dl": "Iniciar descarga",
+        "chg_target": "Cambiar destino", "cancel": "Cancelar", "lang_menu": "Idioma / Language",
+        "lang_hint": "↑↓ Elegir · Enter Aplicar · Esc Cancelar", "lang_changed": "Idioma: ",
+    },
+    "ru": {
+        "search": "Поиск", "status": "Статус", "details": "Детали", "summary": "Сводка",
+        "search_ph": "Введите название…", "title_col": "Название", "source_col": "Источник", "quality_col": "Качество",
+        "score": "Оценка", "type": "Тип", "episodes": "Серии", "state": "Статус", "server": "Сервер",
+        "pick_one": "Выберите аниме", "usb_none": "USB: нет", "refreshing": "Обновление…",
+        "nav": "Выбор", "page": "Стр.", "back": "Назад", "refresh": "Обновить", "quit": "Выход", "lang": "Язык",
+        "open": "Открыть", "complete": "Дополнить", "clear": "Очистить", "stop": "Стоп",
+        "new": "Новые", "pick_target": "Выбрать цель", "start_dl": "Скачать",
+        "chg_target": "Сменить цель", "cancel": "Отмена", "lang_menu": "Язык / Language",
+        "lang_hint": "↑↓ Выбор · Enter Применить · Esc Отмена", "lang_changed": "Язык: ",
+    },
+    "zh": {
+        "search": "搜索", "status": "状态", "details": "详情", "summary": "摘要",
+        "search_ph": "输入动漫名称…", "title_col": "标题", "source_col": "来源", "quality_col": "画质",
+        "score": "评分", "type": "类型", "episodes": "集数", "state": "状态", "server": "服务器",
+        "pick_one": "请选择动漫", "usb_none": "USB: 无", "refreshing": "刷新中…",
+        "nav": "移动", "page": "翻页", "back": "返回", "refresh": "刷新", "quit": "退出", "lang": "语言",
+        "open": "打开", "complete": "补全", "clear": "清空", "stop": "停止",
+        "new": "最新", "pick_target": "选择位置", "start_dl": "开始下载",
+        "chg_target": "更改位置", "cancel": "取消", "lang_menu": "语言 / Language",
+        "lang_hint": "↑↓ 选择 · Enter 确认 · Esc 取消", "lang_changed": "语言已切换: ",
+    },
+}
+LANG_FILE = Path.home() / ".cache" / "adonis-anime" / "lang.txt"
 YANDEX = "https://cloud-api.yandex.net/v1/disk/public/resources"
 HTTP = requests.Session()
 HTTP.headers.update({"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AnimeTerminal/1.0",
@@ -786,6 +845,13 @@ class Browser:
         self.side = 0
         self.results = []
         self.marked = set()
+        self.lang = "tr"
+        try:
+            saved = LANG_FILE.read_text(encoding="utf-8").strip()
+            if saved in LANGS:
+                self.lang = saved
+        except OSError:
+            pass
         self.colors = False
         if screen:
             screen.timeout(150)
@@ -1090,21 +1156,77 @@ class Browser:
             return base / filename(("Depo - " if self.drive else "") + self.anime.title + suffix)
         return base / filename(self.anime.title)
 
+    def t(self, key):
+        return LANGS.get(self.lang, LANGS["tr"]).get(key, LANGS["tr"].get(key, key))
+
+    def pick_language(self):
+        if not self.win:
+            return
+        win = self.win
+        h, w = win.getmaxyx()
+        idx = next((i for i, (c, _) in enumerate(LANG_ORDER) if c == self.lang), 0)
+        bw = min(w - 4, 38)
+        bh = len(LANG_ORDER) + 6
+        by = max(1, (h - bh) // 2)
+        bx = max(1, (w - bw) // 2)
+        while True:
+            def style(n, bold=False):
+                a = curses.color_pair(n) if self.colors else (curses.A_REVERSE if n in (4,) else 0)
+                return a | (curses.A_BOLD if bold else 0)
+            try:
+                win.addstr(by, bx, "╭" + "─"*(bw-2) + "╮", style(5))
+                title = " " + self.t("lang_menu") + " "
+                win.addstr(by, bx+2, clip(title, bw-4), style(1, True))
+                for ry in range(by+1, by+bh-1):
+                    win.addstr(ry, bx, "│" + " "*(bw-2) + "│", style(5))
+                for i, (code, label) in enumerate(LANG_ORDER):
+                    marker = "●" if code == self.lang else "○"
+                    row = f"  {marker}  {label:<20} [{code}]"
+                    row = clip(row, bw-4).ljust(bw-4)
+                    win.addstr(by+2+i, bx+2, row, style(4, True) if i == idx else style(7, False))
+                hint = clip(self.t("lang_hint"), bw-4)
+                win.addstr(by+bh-2, bx+2, hint, style(8))
+                win.addstr(by+bh-1, bx, "╰" + "─"*(bw-2) + "╯", style(5))
+                curses.curs_set(0)
+            except curses.error:
+                pass
+            win.refresh()
+            try:
+                k = win.get_wch()
+            except curses.error:
+                continue
+            if k == curses.KEY_UP:
+                idx = (idx - 1) % len(LANG_ORDER)
+            elif k == curses.KEY_DOWN:
+                idx = (idx + 1) % len(LANG_ORDER)
+            elif k in ("\n", "\r", curses.KEY_ENTER):
+                code, label = LANG_ORDER[idx]
+                self.lang = code
+                try:
+                    LANG_FILE.parent.mkdir(parents=True, exist_ok=True)
+                    LANG_FILE.write_text(code, encoding="utf-8")
+                except OSError:
+                    pass
+                self.note = self.t("lang_changed") + label
+                return
+            elif k in ("\x1b", "q", "Q", curses.KEY_F7):
+                return
+
     def shortcuts(self, prompt):
         if not prompt:
-            return [[("Ctrl+C", "Durdur", None)]]
-        nav = [("↑ ↓", "Gez", curses.KEY_DOWN), ("← →", "Sayfa", curses.KEY_RIGHT)]
-        back = ("Esc", "Geri", "\x1b")
-        end = [("F5", "Yenile", curses.KEY_F5), ("F10", "Çık", curses.KEY_F10)]
+            return [[("Ctrl+C", self.t("stop"), None)]]
+        nav = [("↑ ↓", self.t("nav"), curses.KEY_DOWN), ("← →", self.t("page"), curses.KEY_RIGHT)]
+        back = ("Esc", self.t("back"), "\x1b")
+        end = [("F5", self.t("refresh"), curses.KEY_F5), ("F7", self.t("lang"), curses.KEY_F7), ("F10", self.t("quit"), curses.KEY_F10)]
         if self.chosen:
             if self.ask_target:
-                return [[("Enter", "Hedefi seç", "\n"), back, nav[0]], end]
-            return [[("Enter", "İndirmeyi başlat", "\n"), ("Esc", "Hedefi değiştir", "\x1b")],
-                    [("H", "İptal", "h"), nav[1], end[1]]]
+                return [[("Enter", self.t("pick_target"), "\n"), back, nav[0]], end]
+            return [[("Enter", self.t("start_dl"), "\n"), ("Esc", self.t("chg_target"), "\x1b")],
+                    [("H", self.t("cancel"), "h"), nav[1], end[2]]]
         if self.mode == "catalog":
-            return [[("Enter", "Animeyi aç", "\n"), ("Tab", "Adı tamamla", "\t"),
-                     ("Esc", "Aramayı sil", "\x1b")],
-                    nav + [("F3", "Yeniler" if self.query != "yeni" else "Tümü", curses.KEY_F3)] + end]
+            return [[("Enter", self.t("open"), "\n"), ("Tab", self.t("complete"), "\t"),
+                     ("Esc", self.t("clear"), "\x1b")],
+                    nav + [("F3", self.t("new") if self.query != "yeni" else "Tümü", curses.KEY_F3)] + end]
         if self.mode == "sources":
             return [[("Enter", "Kaynağı aç", "\n"), back, nav[0]], end]
         count = len(self.marked)
@@ -1171,24 +1293,24 @@ class Browser:
         focused = self.results[self.cursor] if catalog and 0 <= self.cursor < len(self.results) else self.anime
         usb = self.usb_error or (f"USB: {self.drives[0].name} ({size(free_bytes(Path(self.drives[0].mount)))} free)"
                                  if self.drives and self.drives[0].mount
-                                 else (f"USB × {len(self.drives)}" if self.drives else "USB: yok"))
+                                 else (f"USB × {len(self.drives)}" if self.drives else self.t("usb_none")))
         # Top rounded header bar
         box(0, 1, 3, w-2, "", 5)
         brand = "anime-terminal" if catalog else SITES[self.site]
         put(1, 3, brand, 15, True)
-        status = "Yenileniyor…" if self.pending else (self.checked or "—")
+        status = self.t("refreshing") if self.pending else (self.checked or "—")
         mid = f"{title}  ·  {self.page+1}/{self.pages}"
         if w >= 100:
             put(1, max(20, (w-cellwidth(mid))//2), clip(mid, max(10, w-56)), 8)
         put(1, max(2, w-3-cellwidth(usb)), usb, 18 if self.drives else 8, True)
         # Left Search/Guide box
         focus = None
-        box(3, 1, 3, right, "Arama" if catalog else "Durum", 5)
+        box(3, 1, 3, right, self.t("search") if catalog else self.t("status"), 5)
         if catalog:
             text = self.buf
             x = 3
             if not text:
-                put(4, x, clip("Bir anime adı yaz…", right-4), 11)
+                put(4, x, clip(self.t("search_ph"), right-4), 11)
             elif focused and not text.isdecimal():
                 if focused.title.casefold().startswith(text.casefold()):
                     put(4, x, clip(text+focused.title[len(text):], right-4), 11)
@@ -1218,7 +1340,7 @@ class Browser:
         box(6, 1, list_h, right, "", 5)
         inner_w = right - 4
         if catalog:
-            hdr = f"{'Başlık':<{max(12, inner_w-26)}}  {'Kaynak':<14}  {'Kalite':>6}"
+            hdr = f"{self.t('title_col'):<{max(12, inner_w-26)}}  {self.t('source_col'):<14}  {self.t('quality_col'):>6}"
             put(7, 3, clip(hdr, inner_w), 8, True)
         else:
             put(7, 3, clip(title, inner_w), 8, True)
@@ -1274,7 +1396,7 @@ class Browser:
         x = w - self.side
         width = self.side - 1
         bh = h - 6
-        box(3, x, bh, width, "Detaylar" if catalog else "Özet", 5)
+        box(3, x, bh, width, self.t("details") if catalog else self.t("summary"), 5)
         top = 5
         def line(text, color=7, bold=False):
             nonlocal top
@@ -1288,7 +1410,7 @@ class Browser:
                 put(top, x+12, clip(v, width-14), vc, False)
             top += 1
         if not anime:
-            line("Bir anime seç", 8)
+            line(self.t("pick_one"), 8)
             return
         for part in textwrap.wrap(anime.title, width-4)[:2]:
             line(part, 7, True)
@@ -1296,16 +1418,16 @@ class Browser:
             line(anime.alt, 8)
         top += 1
         if provider(anime) == "depo":
-            kv("Kaynak", "Anime Deposu", 16)
-            kv("Kalite", self.quality_label(anime), 18)
+            kv(self.t("source_col"), "Anime Deposu", 16)
+            kv(self.t("quality_col"), self.quality_label(anime), 18)
         else:
-            kv("Puan", anime.score or "—", 16)
-            kv("Tür", anime.kind or "—")
-            kv("Bölüm", anime.count or "—")
-            kv("Kalite", self.quality_label(anime), 18)
-            kv("Kaynak", SITES[provider(anime)])
+            kv(self.t("score"), anime.score or "—", 16)
+            kv(self.t("type"), anime.kind or "—")
+            kv(self.t("episodes"), anime.count or "—")
+            kv(self.t("quality_col"), self.quality_label(anime), 18)
+            kv(self.t("source_col"), SITES[provider(anime)])
             if catalog and anime.state:
-                kv("Durum", anime.state, 18)
+                kv(self.t("state"), anime.state, 18)
         if catalog and anime.genres:
             top += 1
             for genre in anime.genres.split(" · ")[:5]:
@@ -1313,7 +1435,7 @@ class Browser:
         elif not catalog:
             if self.source:
                 top += 1
-                kv("Sunucu", self.source[0])
+                kv(self.t("server"), self.source[0])
             top += 1
             group = self.chosen or [v for v in self.files if v.name in self.marked]
             line(f"{len(group)} bölüm seçildi" if group else "Bölüm seç",15,True)
@@ -1541,6 +1663,8 @@ class Browser:
             self.buf="" if k=="\x15" else self.buf[:-1]
             self.cursor=-1
             self.page=0
+        elif k==curses.KEY_F7:
+            self.pick_language()
         elif k==curses.KEY_F5:
             self.quality.clear()
             self.poll_usb(True)
