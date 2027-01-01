@@ -566,6 +566,33 @@ class Stick:
 
 
 def scan_usb():
+    if os.name == "nt":
+        import ctypes
+        import string
+        kernel32 = ctypes.windll.kernel32
+        DRIVE_REMOVABLE = 2
+        bitmask = kernel32.GetLogicalDrives()
+        drives = []
+        for idx, letter in enumerate(string.ascii_uppercase):
+            if not (bitmask & (1 << idx)):
+                continue
+            root = f"{letter}:\\"
+            if kernel32.GetDriveTypeW(root) != DRIVE_REMOVABLE:
+                continue
+            vol_name = ctypes.create_unicode_buffer(261)
+            fs_name = ctypes.create_unicode_buffer(261)
+            serial = ctypes.c_ulong(0)
+            max_len = ctypes.c_ulong(0)
+            flags = ctypes.c_ulong(0)
+            if not kernel32.GetVolumeInformationW(
+                    root, vol_name, 261, ctypes.byref(serial),
+                    ctypes.byref(max_len), ctypes.byref(flags), fs_name, 261):
+                continue
+            readonly = bool(flags.value & 0x00080000)  # FILE_READ_ONLY_VOLUME
+            drives.append(Stick(root, f"{serial.value:08X}", clean(vol_name.value),
+                                fs_name.value, root, readonly, False))
+        return list(dict.fromkeys(drives))
+
     cmd = ["lsblk", "-Jp", "-o", "NAME,TYPE,TRAN,FSTYPE,LABEL,MOUNTPOINTS,RO,UUID"]
     result = subprocess.run(cmd, capture_output=True, timeout=3, check=True)
     drives = []
@@ -604,7 +631,7 @@ def current_drive(drive, mount=False):
         return current_drive(fresh)
     if not fresh.mount or not os.path.ismount(fresh.mount):
         raise ValueError("USB bağlı değil. Dosya yöneticisinde açıp tekrar seç.")
-    if not os.access(fresh.mount, os.W_OK) or os.statvfs(fresh.mount).f_flag & os.ST_RDONLY:
+    if not os.access(fresh.mount, os.W_OK) or (hasattr(os, "statvfs") and os.statvfs(fresh.mount).f_flag & os.ST_RDONLY):
         raise ValueError("USB yazmaya kapalı. Başka bir hedef seç.")
     return fresh
 
@@ -636,6 +663,13 @@ def destination(folder, drive):
     if not drive:
         folder.mkdir(parents=True, exist_ok=True)
         yield folder
+        return
+    if os.name == "nt":
+        if current_drive(drive).mount != drive.mount:
+            raise ValueError("USB değişti. Hedefi tekrar seç.")
+        series = Path(drive.mount) / "Anime" / folder.name
+        series.mkdir(parents=True, exist_ok=True)
+        yield series
         return
     # Hold a reference to the mount. A disconnected USB must never fall back
     # to the empty mount directory on the computer.
@@ -755,7 +789,8 @@ class Browser:
         self.colors = False
         if screen:
             screen.timeout(150)
-            curses.set_escdelay(55)
+            if hasattr(curses, "set_escdelay"):
+                curses.set_escdelay(55)
             curses.mousemask(curses.BUTTON1_CLICKED | curses.BUTTON4_PRESSED |
                              getattr(curses,"BUTTON5_PRESSED",0))
             curses.mouseinterval(110)
