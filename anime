@@ -38,7 +38,7 @@ LANGS = {
         "new": "Yeniler", "pick_target": "Hedefi seç", "start_dl": "İndirmeyi başlat",
         "chg_target": "Hedefi değiştir", "cancel": "İptal", "lang_menu": "Dil Seç / Language",
         "lang_hint": "↑↓ Seç · Enter Onayla · Esc İptal", "lang_changed": "Dil değiştirildi: ",
-        "catalog_word": "Katalog", "entries": "kayıt", "site_res": "Site ve çözünürlük",
+        "catalog_word": "Katalog", "entries": "kayıt", "site_res": "Kaynaklar",
         "auto_refresh": "2 dk'da bir yenilenir",
     },
     "en": {
@@ -51,7 +51,7 @@ LANGS = {
         "new": "New", "pick_target": "Select target", "start_dl": "Start download",
         "chg_target": "Change target", "cancel": "Cancel", "lang_menu": "Language / Dil Seç",
         "lang_hint": "↑↓ Select · Enter Apply · Esc Cancel", "lang_changed": "Language set: ",
-        "catalog_word": "Catalog", "entries": "items", "site_res": "Source & quality",
+        "catalog_word": "Catalog", "entries": "items", "site_res": "Sources",
         "auto_refresh": "Refreshes every 2m",
     },
     "es": {
@@ -64,7 +64,7 @@ LANGS = {
         "new": "Nuevos", "pick_target": "Elegir destino", "start_dl": "Iniciar descarga",
         "chg_target": "Cambiar destino", "cancel": "Cancelar", "lang_menu": "Idioma / Language",
         "lang_hint": "↑↓ Elegir · Enter Aplicar · Esc Cancelar", "lang_changed": "Idioma: ",
-        "catalog_word": "Catálogo", "entries": "títulos", "site_res": "Fuente y calidad",
+        "catalog_word": "Catálogo", "entries": "títulos", "site_res": "Fuentes",
         "auto_refresh": "Actualiza cada 2m",
     },
     "ru": {
@@ -77,7 +77,7 @@ LANGS = {
         "new": "Новые", "pick_target": "Выбрать цель", "start_dl": "Скачать",
         "chg_target": "Сменить цель", "cancel": "Отмена", "lang_menu": "Язык / Language",
         "lang_hint": "↑↓ Выбор · Enter Применить · Esc Отмена", "lang_changed": "Язык: ",
-        "catalog_word": "Каталог", "entries": "записей", "site_res": "Источник и качество",
+        "catalog_word": "Каталог", "entries": "записей", "site_res": "Источники",
         "auto_refresh": "Обновление каждые 2м",
     },
     "zh": {
@@ -90,7 +90,7 @@ LANGS = {
         "new": "最新", "pick_target": "选择位置", "start_dl": "开始下载",
         "chg_target": "更改位置", "cancel": "取消", "lang_menu": "语言 / Language",
         "lang_hint": "↑↓ 选择 · Enter 确认 · Esc 取消", "lang_changed": "语言已切换: ",
-        "catalog_word": "目录", "entries": "项", "site_res": "来源与画质",
+        "catalog_word": "目录", "entries": "项", "site_res": "来源",
         "auto_refresh": "每2分钟刷新",
     },
 }
@@ -1385,7 +1385,7 @@ class Browser:
         box(6, 1, list_h, right, "", 5)
         inner_w = right - 4
         if catalog:
-            hdr = f"{self.t('title_col'):<{max(12, inner_w-26)}}  {self.t('source_col'):<14}  {self.t('quality_col'):>6}"
+            hdr = f"{self.t('title_col'):<{max(12, inner_w-16)}}  {self.t('source_col'):<14}"
             put(7, 3, clip(hdr, inner_w), 8, True)
         else:
             put(7, 3, clip(title, inner_w), 8, True)
@@ -1399,14 +1399,19 @@ class Browser:
             if idx in self.choices:
                 self.hits.append((y, 2, right, ("row", idx)))
             ep_txt = self.tr_meta(s)
+            if catalog:
+                # Hide trailing quality column (e.g. 1080p, 720p, Belirsiz, —)
+                parts = ep_txt.rsplit("  ", 1)
+                if len(parts) == 2:
+                    ep_txt = parts[0].rstrip()
             if on:
                 fill(y, 2, right-2, " " + ep_txt, 4, True)
             else:
                 fill(y, 2, right-2, " " + ep_txt, 2 if special else 7 if j%2==0 else 20, special)
-                if idx in self.choices and not special and (catalog or episodes):
+                if idx in self.choices and not special and episodes:
                     meta = ep_txt.rsplit("  ", 1)[-1].strip()
                     if meta:
-                        put(y, max(3, 3+cellwidth(ep_txt)-cellwidth(meta)), meta, 18 if "1080" in meta else 9 if catalog else 1)
+                        put(y, max(3, 3+cellwidth(ep_txt)-cellwidth(meta)), meta, 1)
         # Right Details box
         if side:
             self.panel(put, fill, box, h, w, focused, catalog, prompt)
@@ -1465,12 +1470,10 @@ class Browser:
         top += 1
         if provider(anime) == "depo":
             kv(self.t("source_col"), "Anime Deposu", 16)
-            kv(self.t("quality_col"), self.tr_meta(self.quality_label(anime)), 18)
         else:
             kv(self.t("score"), anime.score or "—", 16)
             kv(self.t("type"), anime.kind or "—")
             kv(self.t("episodes"), self.tr_meta(anime.count or "—"))
-            kv(self.t("quality_col"), self.tr_meta(self.quality_label(anime)), 18)
             kv(self.t("source_col"), SITES[provider(anime)])
             if catalog and anime.state:
                 kv(self.t("state"), self.tr_meta(anime.state), 18)
