@@ -7,7 +7,7 @@
 An interactive terminal user interface (TUI) for searching Turkish-subtitled anime, comparing quality and file sizes across multiple sources, and downloading episodes directly to your computer or a USB drive.
 
 <p align="center">
-  <img src="assets/screenshot.jpg" alt="anime-terminal screenshot" width="850" />
+  <img src="assets/screenshot.png" alt="anime-terminal screenshot" width="850" />
 </p>
 
 ## Features
