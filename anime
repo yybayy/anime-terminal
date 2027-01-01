@@ -1,0 +1,1616 @@
+#!/usr/bin/env python3
+"""Adonis Fansub ve Anime Deposu için etkileşimli katalog ve video indirici."""
+import argparse
+import textwrap
+from difflib import SequenceMatcher
+from functools import lru_cache
+from contextlib import contextmanager, ExitStack
+import hashlib
+import json
+import os
+import curses
+import queue
+import threading
+import tempfile
+import re
+import shutil
+import subprocess
+import sys
+import time
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse, urljoin, parse_qs
+
+import requests
+from bs4 import BeautifulSoup
+
+SITE = "https://adonisfansub.com/"
+YANDEX = "https://cloud-api.yandex.net/v1/disk/public/resources"
+HTTP = requests.Session()
+HTTP.headers.update({"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AnimeTerminal/1.0",
+                     "Accept-Encoding": "identity"})
+EXT = {".mp4", ".mkv", ".avi", ".webm", ".m4v", ".mov", ".ts"}
+ERRORS = (subprocess.SubprocessError, OSError, ValueError, KeyError, IndexError, TypeError, requests.RequestException)
+
+
+@dataclass
+class Anime:
+    title: str
+    alt: str
+    terms: str
+    count: str
+    url: str
+    score: str = ""
+    kind: str = ""
+    state: str = ""
+    genres: str = ""
+
+
+@dataclass
+class Video:
+    name: str
+    size: int
+    url: str
+    checksum: str = ""
+
+
+def clean(s):
+    return "".join(c for c in str(s) if c.isprintable()).strip()
+
+
+def norm(s):
+    s = unicodedata.normalize("NFKD", s.lower().replace("ı", "i"))
+    return "".join(c for c in s if c.isalnum())
+
+
+def filename(s):
+    name = re.sub(r'[<>:"/\\|?*]', "-", clean(s)).strip(" .")
+    if not name:
+        raise ValueError("Geçersiz dosya adı")
+    return name
+
+
+def size(n):
+    if not n:
+        return "?"
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if n < 1024:
+            break
+        n /= 1024
+    return f"{n:.1f} {unit}"
+
+
+def get(url, **kwargs):
+    r = HTTP.get(url, timeout=(12, 45), **kwargs)
+    if not r.ok:
+        r.close()
+        raise ValueError(f"HTTP {r.status_code} · {urlparse(url).hostname}")
+    return r
+
+
+def label(el, css):
+    found = el.select_one(css)
+    return clean(found.get_text(" ", strip=True)) if found else ""
+
+
+def catalog():
+    html = BeautifulSoup(get(SITE + "a-z-liste/").content, "html.parser")
+    rows = []
+    for a in html.select("a.am-az__link[href]"):
+        url = urljoin(SITE, a["href"])
+        title = label(a, ".am-az__title")
+        if url.startswith(SITE) and title:
+            rows.append(Anime(title, label(a, ".am-az__alt"),
+                              a.parent.get("data-search", ""), label(a, ".am-az__latest"), url,
+                              label(a, ".am-score-inline"), label(a, ".am-type-badge"),
+                              label(a, ".am-status-indicator"), label(a, ".am-az__genres")))
+    if not rows:
+        raise ValueError("Katalog okunamadı. Site yapısı değişmiş olabilir.")
+    return rows
+
+
+# Omit unavailable individual links from the checked archive revision only.
+CHECKED_INDEX = "42645ce03416609614d8da29594cff543f2e60fafeb42c3a2d6749bf32ec8400"
+EMPTY_DRIVE_FOLDERS = {
+    "1-iXwp2FNV2PtOtB8YYeTrX-i-ZuVmUal",
+    "15Ikt94zDEhDYpKvO6Z_PaKQaaOfKxDaj",
+    "1EFUL-Vc3fDjaLIg6hLfjj56EbS6EAIg5",
+    "1GNCLgCrcNSN20nQ0wcrZYFmmffXPTzsE",
+    "1HzW4CNw072kflVrLpstAJl6Vsl_2oDMF",
+    "1M0jN8CLFgZYi2JtBVGeEKqxFi9q8iTru",
+    "1OtGK7cj9HP2ZJDFCtTspt9OiLkwFJe35",
+    "1WijiatiZFPSw7AOOWiTS11Y76GRFOUqg",
+    "1XzdrvUz3Kg7T95vppAiQ6rhd7HhLeaV5",
+    "1_9MCbjVFqQYVlbq0JyoBEEo5doIpqB3t",
+    "1aOxcrJVRZlimh-p5KcylVlXeV7gTcHSO",
+    "1acaTYa2LdLF38Dvx9IFmUZpfZgCirlap",
+    "1ann7lToFRly-nf2dgvQht4NGW63I6Mo7",
+    "1cQ8ny-tu9zsddFxn0dM-SKMU3kw90BCS",
+    "1eJu_Tek8d4pG_4pLkgK26w8m3hWzL8M_",
+    "1g8qQ_lw7vJsKab7pE0Q4Hct8lRoBr3it",
+    "1if_txYbUETas4p0zmG9XJxqyWAatXcs5",
+    "1qGOhEhZkpSazmCMA8PK_E4oAEQg0obYT",
+    "1uOFmvifFjifbVIp_QNC90fiqba0WKlOZ",
+    "1vg8jPKYV049MKnjrKVTEEkhQSJ7QpnQK",
+    "1vt464p161Nxw0l5oyxTuAfRh6dHZizcP",
+    "1wpQnOcLPx7GvC664eit7oa9kYtXwoR6D",
+}
+DEPO_INDEX = "https://raw.githubusercontent.com/semihV23/AnimeDeposuArsiv/main/README.md"
+FOLDER = "https://drive.google.com/drive/folders/"
+DEPO_PATTERN = r"https://drive\.google\.com/drive/(?:u/\d+/)?folders/([A-Za-z0-9_-]+)"
+SITES = {"adonis": "Adonis Fansub", "depo": "Anime Deposu"}
+
+
+def total_size(videos):
+    videos = list(videos)
+    return size(sum(v.size for v in videos)) if all(v.size for v in videos) else "Boyut belirsiz"
+
+
+def embedded_entries(fid):
+    page = get("https://drive.google.com/embeddedfolderview", params={"id": fid})
+    soup = BeautifulSoup(page.content, "html.parser")
+    entries = []
+    for a in soup.select("a[href]"):
+        match = re.fullmatch(r"https://drive\.google\.com/(drive/folders|file/d)/([\w-]+)(?:/view)?(?:\?.*)?", a["href"])
+        name = label(a, ".flip-entry-title")
+        if match and name:
+            entries.append((match[2], name, match[1]=="drive/folders", 0))
+    return entries
+
+
+def depo_catalog():
+    index = get(DEPO_INDEX).content.decode("utf-8")
+    archives, _, titles = index.partition("## Tek Part Olanlar")
+    roots = re.findall(DEPO_PATTERN, archives.partition("## Arşivler")[2])
+    entries = {}
+    failures = 0
+    for root in roots[:2]:
+        try:
+            for fid, name, folder, _ in embedded_entries(root):
+                if folder:
+                    entries[fid] = name
+        except ERRORS:
+            failures += 1
+    # Only use Drive folders. Never interpret other Markdown as a URL or command.
+    for row in titles.partition("## Sezonlara")[0].splitlines():
+        cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+        if len(cells)==2:
+            match = re.fullmatch(DEPO_PATTERN, cells[1])
+            if match:
+                entries.setdefault(match[1], clean(cells[0]))
+    if failures == len(roots) and not entries:
+        raise ValueError("Anime Deposu arşivi açılamadı. F5 ile tekrar dene.")
+    checked = hashlib.sha256(index.encode()).hexdigest() == CHECKED_INDEX
+    rows = []
+    for fid, name in entries.items():
+        if not name or (checked and fid in EMPTY_DRIVE_FOLDERS):
+            continue
+        rows.append(Anime(name, "", "", "Drive", FOLDER+fid, kind="Arşiv",
+                          state="Google Drive", genres="Dil ve kalite değişebilir"))
+    if not rows:
+        raise ValueError("Arşivde kullanılabilir bağlantı bulunamadı.")
+    return sorted(rows, key=lambda a:norm(a.title))
+
+
+def depo_content(url):
+    fid = re.fullmatch(DEPO_PATTERN,url)[1]
+    data = drive_data(fid)
+    entries = [(x[0],clean(x[2]),x[3]=="application/vnd.google-apps.folder",int(x[13] or 0))
+               for x in data[0] or [] if re.fullmatch(r"[\w-]+",x[0])]
+    if data[1] or len(entries)>=50:
+        extended = embedded_entries(fid)
+        if not extended or (data[1] and len(extended)<=len(entries)):
+            raise ValueError("Drive tüm dosyaları göstermedi. F5 ile tekrar dene.")
+        known = {x[0]: x for x in entries}
+        for entry in extended:
+            known.setdefault(entry[0], entry)
+        entries = list(known.values())
+    folders, videos = [], []
+    for key,name,folder,n in entries:
+        if folder:
+            folders.append(("Klasör",name,FOLDER+key))
+        elif Path(name).suffix.lower() in EXT:
+            videos.append(Video(name,n,"https://drive.google.com/uc?export=download&id="+key))
+    if not folders and not videos:
+        raise ValueError("Bu arşiv klasöründe erişilebilir video yok. Esc ile geri dön.")
+    return folders, videos
+
+
+def depo_view(mode, source, out):
+    folders, videos = depo_content(source[2])
+    if mode == "sources" and folders:
+        if videos:
+            folders.insert(0,("Google Drive","Bu klasördeki videolar",source[2]))
+        out.put(("sources",folders,""))
+        return
+    if not videos:
+        out.put(("sources",folders,"Klasör değişti. Bir alt klasör seç."))
+        return
+    src = ("Google Drive",source[1],source[2])
+    out.put(("episodes",(src,sort_videos(videos)),""))
+
+
+def sources(anime):
+    html = BeautifulSoup(get(anime.url).content, "html.parser")
+    result = []
+    for row in html.select(".am-dl-row"):
+        for a in row.select("a.am-host[href]"):
+            link = a["href"]
+            host = urlparse(link).hostname
+            if host == "drive.google.com":
+                kind = "Google Drive"
+            elif host in ("yadi.sk", "disk.yandex.com.tr", "disk.yandex.ru", "disk.yandex.com"):
+                kind = "Yandex Disk"
+            else:
+                continue
+            result.append((kind, label(row, ".am-dl-row__quality"), link))
+    if not result:
+        raise ValueError("Desteklenen bir klasör bulunamadı.")
+    return result
+
+
+def drive_data(ident, query=""):
+    url = "https://drive.google.com/drive/folders/" + ident
+    if query:
+        url += "?" + query
+    page = get(url).content.decode("utf-8")
+    # Drive embeds the public folder listing as a JavaScript-escaped JSON string.
+    match = re.search(r"""_DRIVE_ivd['"]\]\s*=\s*'((?:\\.|[^'\\])*)'""", page)
+    if not match:
+        raise ValueError("Drive dosya listesini göstermedi. Erişim izni gerekebilir.")
+    raw = re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m[1], 16)), match[1])
+    data = json.loads(raw)
+    return data
+
+
+def drive(link, seen=None):
+    seen = set() if seen is None else seen
+    parts = urlparse(link)
+    folder = re.search(r"/folders/([\w-]+)", parts.path)
+    ident = folder[1] if folder else parse_qs(parts.query).get("id", [""])[0]
+    if not re.fullmatch(r"[\w-]+", ident):
+        raise ValueError("Bu bağlantı herkese açık bir Drive klasörü değil.")
+    if ident in seen:
+        return []
+    if len(seen) >= 30:
+        raise ValueError("Çok fazla alt klasör var.")
+    seen.add(ident)
+    data = drive_data(ident, parts.query)
+    if data[1]:
+        raise ValueError("Drive listeyi kısalttı. Tam liste için klasörü tarayıcıda aç.")
+    videos = []
+    for x in data[0] or []:
+        fid, name, mime = x[0], clean(x[2]), x[3]
+        if not re.fullmatch(r"[\w-]+", fid):
+            continue
+        if mime == "application/vnd.google-apps.folder":
+            videos.extend(drive("https://drive.google.com/drive/folders/" + fid, seen))
+        elif Path(name).suffix.lower() in EXT:
+            videos.append(Video(name, int(x[13] or 0),
+                                "https://drive.google.com/uc?export=download&id=" + fid))
+    return videos
+
+
+def yandex(link, path="/", depth=0):
+    if depth > 5:
+        raise ValueError("Çok fazla iç içe klasör var.")
+    videos = []
+    offset = 0
+    while True:
+        params = {"public_key": link, "limit": 100}
+        if path != "/":
+            params["path"] = path
+        if offset:
+            params["offset"] = offset
+        data = get(YANDEX, params=params).json()
+        sub = data.get("_embedded", {})
+        items = sub["items"] if sub else [data]
+        for x in items:
+            if x["type"] == "dir":
+                videos.extend(yandex(link, x["path"], depth+1))
+            elif Path(x["name"]).suffix.lower() in EXT:
+                videos.append(Video(clean(x["name"]), int(x["size"]), x["file"], x.get("sha256", "")))
+        offset += len(items)
+        if offset >= sub.get("total", 0) or not items:
+            return videos
+
+
+def episodes(src):
+    kind, _, link = src
+    videos = drive(link) if kind == "Google Drive" else yandex(link)
+    return sort_videos(videos)
+
+
+def sort_videos(videos):
+    if not videos:
+        raise ValueError("Klasörde erişilebilir video bulunamadı.")
+    if len({filename(v.name).casefold() for v in videos}) != len(videos):
+        raise ValueError("Aynı adlı dosyalar var. Kaynak klasörü tarayıcıda kontrol et.")
+    return sorted(videos, key=lambda v: [int(p) if p.isdigit() else p.casefold()
+                                          for p in re.split(r"(\d+)", v.name)])
+
+
+def stream(url, offset):
+    headers = {"Range": f"bytes={offset}-"} if offset else {}
+    for _ in range(3):
+        dest = urlparse(url)
+        host = dest.hostname or ""
+        if dest.scheme != "https" or not (host in ("drive.google.com", "drive.usercontent.google.com")
+                                           or host.endswith((".yandex.ru", ".yandex.net", ".yandex.com"))):
+            raise ValueError("Beklenmeyen indirme adresi.")
+        r = get(url, stream=True, headers=headers)
+        mime = r.headers.get("Content-Type", "").split(";")[0].lower()
+        if mime.startswith("video/") or mime in ("application/octet-stream", "application/x-matroska",
+                                                  "binary/octet-stream", "application/mp4", "application/force-download"):
+            return r
+        with r:
+            if mime != "text/html" or host not in ("drive.google.com", "drive.usercontent.google.com"):
+                raise ValueError("Kaynak video göndermedi.")
+            form = BeautifulSoup(r.content, "html.parser").select_one("form#download-form[action]")
+            if not form:
+                raise ValueError("Drive indirme izni vermedi. Kota veya erişim sorunu olabilir.")
+            params = {i["name"]: i.get("value", "") for i in form.select("input[type=hidden][name]")}
+            url = requests.Request("GET", urljoin(r.url, form["action"]), params=params).prepare().url
+    raise ValueError("Drive indirmeyi başlatamadı.")
+
+
+def download(v, folder, progress=print):
+    target = folder / filename(v.name)
+    part = target.with_name(target.name + ".part")
+    if folder.is_symlink() or target.is_symlink() or part.is_symlink():
+        raise ValueError("Sembolik bağlantıya yazılmadı.")
+    if target.exists():
+        if v.size and target.stat().st_size == v.size:
+            progress("  Zaten var, atlandı.")
+            return
+        raise ValueError("Aynı adlı dosya mevcut, üzerine yazılmadı.")
+    offset = part.stat().st_size if part.exists() else 0
+    if v.size and offset > v.size:
+        raise ValueError("Geçici dosya beklenenden büyük.")
+    if not v.size or offset < v.size:
+        with stream(v.url, offset) as r:
+            if r.status_code == 206:
+                if not r.headers.get("Content-Range", "").startswith(f"bytes {offset}-"):
+                    raise ValueError("Sunucu yanlış aralık döndürdü.")
+            else:
+                offset = 0
+            length = int(r.headers.get("Content-Length", 0))
+            total = v.size or (offset + length if length else 0)
+            if length and offset + length != total:
+                raise ValueError("Sunucudaki dosya boyutu değişmiş.")
+            if total - offset > shutil.disk_usage(folder).free:
+                raise ValueError("Diskte yeterli yer yok.")
+            start = last = time.monotonic()
+            done = offset
+            with part.open("ab" if offset else "wb") as f:
+                for block in r.iter_content(512 * 1024):
+                    if done == 0 and block.startswith((b"MZ", b"\x7fELF", b"#!", b"PK\x03\x04")):
+                        raise ValueError("Video yerine program veya arşiv geldi. Kaydedilmedi.")
+                    if total and done + len(block) > total:
+                        raise ValueError("Beklenenden fazla veri geldi.")
+                    f.write(block)
+                    done += len(block)
+                    now = time.monotonic()
+                    if now - last > 0.35:
+                        pct = f"%{100*done/total:5.1f}" if total else ""
+                        progress(f"  {pct}  {size(done)} / {size(total)}  {size((done-offset)/(now-start))}/s")
+                        last = now
+                f.flush()
+                os.fsync(f.fileno())
+            if not done or (total and done != total):
+                raise ValueError("Dosya eksik kaldı. Yeniden seçerek devam edebilirsin.")
+    if v.checksum:
+        digest = hashlib.sha256()
+        with part.open("rb") as f:
+            for block in iter(lambda: f.read(1024*1024), b""):
+                digest.update(block)
+        if digest.hexdigest() != v.checksum:
+            raise ValueError(f"Dosya doğrulanamadı. Yeniden başlamak için taşı: {part}")
+    if target.exists():
+        raise ValueError("Hedef dosya zaten var.")
+    part.rename(target)
+    progress(f"  Tamamlandı · {size(target.stat().st_size)}                         ")
+
+
+def selection(s, n):
+    if norm(s) in ("hepsi", "tumu"):
+        return list(range(n))
+    chosen = set()
+    for chunk in s.split(","):
+        m = re.fullmatch(r"\s*(\d+)(?:\s*-\s*(\d+))?\s*", chunk)
+        if not m:
+            raise ValueError("Örnek seçim: 3 veya 1,4-6 veya hepsi")
+        a, b = int(m[1]), int(m[2] or m[1])
+        if not 1 <= a <= b <= n:
+            raise ValueError(f"1 ile {n} arasında sıra numarası gir.")
+        chosen.update(range(a-1, b))
+    return sorted(chosen)
+
+
+REFRESH = 120
+
+
+def catalog_changes(rows, site="adonis"):
+    """Compare public counts with the last successful run, without logging searches."""
+    base = Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache") / "adonis-anime"
+    cache = base / ("katalog.json" if site=="adonis" else "depo.json")
+    try:
+        previous = json.loads(cache.read_text(encoding="utf-8"))
+        if not isinstance(previous, dict):
+            previous = {}
+    except (OSError, ValueError):
+        previous = {}
+    current = {a.url: a.count for a in rows}
+    if current != previous:
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=base, mode="w", delete=False) as f:
+                json.dump(current, f)
+            os.replace(f.name, cache)
+        except OSError:
+            pass
+    return {url for url in current if previous and previous.get(url) != current[url]}
+
+
+def provider(a):
+    return "depo" if a.url.startswith(FOLDER) else "adonis"
+
+
+def both_catalogs():
+    replies = queue.Queue()
+    def read(site, loader):
+        try:
+            replies.put((site, loader()))
+        except Exception:
+            replies.put((site, []))
+    for site, loader in (("adonis",catalog),("depo",depo_catalog)):
+        threading.Thread(target=read,args=(site,loader),daemon=True).start()
+    loaded = {}
+    deadline = time.monotonic()+16
+    for _ in range(2):
+        try:
+            name, items = replies.get(timeout=max(0,deadline-time.monotonic()))
+            loaded[name] = items
+        except queue.Empty:
+            break
+    missing = [SITES[k] for k in ("adonis","depo") if not loaded.get(k)]
+    if len(missing)==2:
+        raise ValueError("İki katalog da açılamadı. F5 ile tekrar dene.")
+    rows = loaded.get("adonis",[])+loaded.get("depo",[])
+    # Share aliases between matching titles so English searches find both.
+    aliases = {norm(a.title):(a.alt,a.terms) for a in loaded.get("adonis",[])}
+    for a in loaded.get("depo",[]):
+        if norm(a.title) in aliases:
+            a.alt,a.terms=aliases[norm(a.title)]
+    return sorted(rows,key=lambda a:norm(a.title)), (" · ".join(missing)+" açılamadı · F5" if missing else "")
+
+
+def resolution(labels):
+    values=set()
+    for label in labels:
+        text=label.lower()
+        for n in re.findall(r"(?<!\d)(240|360|480|540|576|720|900|1080|1440|2160|4320)\s*[pi](?![a-z])",text):
+            values.add(int(n))
+        for n in re.findall(r"\d{3,4}\s*[x×]\s*(480|576|720|1080|1440|2160)(?!\d)",text):
+            values.add(int(n))
+        if re.search(r"\b4k\b",text):
+            values.add(2160)
+    return " / ".join(f"{n}p" for n in sorted(values,reverse=True)) or "Belirsiz"
+
+
+def quality_worker(a, replies):
+    try:
+        if provider(a)=="adonis":
+            result=resolution(quality for _,quality,_ in sources(a))
+        else:
+            folders,videos=depo_content(a.url)
+            result=resolution([v.name for v in videos]+[name for _,name,_ in folders])
+            if not videos and result=="Belirsiz":
+                result="Klasör seç"
+    except Exception:
+        result="Okunamadı"
+    replies.put((a.url,result))
+
+
+def fetch_view(mode, anime, source, out):
+    # Only the main thread draws. A view receives its own queue, so late
+    # replies cannot replace a different series or a newer selection.
+    try:
+        if mode == "catalog":
+            rows, warning = both_catalogs()
+            out.put((mode, rows, warning))
+            return
+        elif provider(anime) == "depo":
+            depo_view(mode, source, out)
+            return
+        else:
+            options = sources(anime)
+            if mode == "episodes":
+                if source not in options:
+                    same = [s for s in options if s[:2] == source[:2]]
+                    if len(same) != 1:
+                        out.put(("sources", options, "Kaynak değişti. Tekrar seç."))
+                        return
+                    source = same[0]
+                result = (source, episodes(source))
+            else:
+                result = options
+        out.put((mode, result, ""))
+    except Exception as e:
+        out.put((mode, None, error(e)))
+
+
+def cellwidth(s):
+    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1
+               for ch in s if not unicodedata.combining(ch))
+
+
+@dataclass(frozen=True)
+class Stick:
+    device: str
+    uuid: str
+    label: str
+    fs: str
+    mount: str
+    readonly: bool
+    boot: bool = False
+
+    @property
+    def identity(self):
+        return self.device, self.uuid, self.label, self.fs
+
+    @property
+    def name(self):
+        return self.label or Path(self.device).name
+
+
+def scan_usb():
+    cmd = ["lsblk", "-Jp", "-o", "NAME,TYPE,TRAN,FSTYPE,LABEL,MOUNTPOINTS,RO,UUID"]
+    result = subprocess.run(cmd, capture_output=True, timeout=3, check=True)
+    drives = []
+
+    def visit(row, usb=False, ro=False, live=False):
+        usb = usb or row.get("tran") == "usb"
+        ro = ro or bool(row.get("ro"))
+        fs = row.get("fstype") or ""
+        paths = [p for p in row.get("mountpoints", []) if p and p.startswith("/")]
+        if any(p in ("/", "/boot", "/home", "/boot/efi", "/usr", "/var") for p in paths):
+            return
+        if usb and row["type"] in ("disk", "part", "crypt") and fs and fs not in (
+                "swap", "crypto_LUKS", "LVM2_member", "linux_raid_member", "iso9660"):
+            boot = live and (row.get("label") or "").upper() in ("BOOT","EFI","ESP")
+            drives.append(Stick(row["name"], row.get("uuid"), clean(row.get("label") or ""),
+                                fs, paths[0] if paths else "", ro, boot))
+        for sub in row.get("children", []):
+            visit(sub, usb, ro, live or fs=="iso9660")
+
+    for item in json.loads(result.stdout)["blockdevices"]:
+        visit(item)
+    return list(dict.fromkeys(drives))
+
+
+def current_drive(drive, mount=False):
+    fresh = next((x for x in scan_usb() if x.identity == drive.identity), None)
+    if not fresh:
+        raise ValueError("USB çıkarıldı veya değişti. Hedefi tekrar seç.")
+    if fresh.boot:
+        raise ValueError("Bu bir kurulum belleğinin önyükleme bölümü. Farklı bir hedef seç.")
+    if fresh.readonly:
+        raise ValueError("Bu USB salt okunur. Başka bir hedef seç.")
+    if not fresh.mount and mount and shutil.which("udisksctl"):
+        subprocess.run(["udisksctl", "mount", "--no-user-interaction", "-b", fresh.device],
+                       capture_output=True, timeout=15)
+        return current_drive(fresh)
+    if not fresh.mount or not os.path.ismount(fresh.mount):
+        raise ValueError("USB bağlı değil. Dosya yöneticisinde açıp tekrar seç.")
+    if not os.access(fresh.mount, os.W_OK) or os.statvfs(fresh.mount).f_flag & os.ST_RDONLY:
+        raise ValueError("USB yazmaya kapalı. Başka bir hedef seç.")
+    return fresh
+
+
+def free_bytes(folder):
+    while not folder.exists() and folder.parent != folder:
+        folder = folder.parent
+    return shutil.disk_usage(folder).free
+
+
+def check_space(folder, videos, drive):
+    required = 0
+    if folder.is_symlink():
+        raise ValueError("Bağlantı olan klasöre yazılamaz.")
+    for video in videos:
+        if drive and drive.fs.lower() in ("vfat", "fat", "fat32", "msdos") and video.size >= 2**32:
+            raise ValueError("FAT32 tek dosyada 4 GiB desteklemiyor. Farklı bir hedef seç.")
+        target = folder / filename(video.name)
+        part = target.with_name(target.name + ".part")
+        if target.exists() and target.stat().st_size == video.size:
+            continue
+        required += max(0, video.size - (part.stat().st_size if part.exists() else 0))
+    if required > free_bytes(folder):
+        raise ValueError(f"Boş alan yetersiz. {size(required)} gerekiyor.")
+
+
+@contextmanager
+def destination(folder, drive):
+    if not drive:
+        folder.mkdir(parents=True, exist_ok=True)
+        yield folder
+        return
+    # Hold a reference to the mount. A disconnected USB must never fall back
+    # to the empty mount directory on the computer.
+    with ExitStack() as stack:
+        def pin(path):
+            fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+            stack.callback(os.close, fd)
+            return Path("/proc/self/fd") / str(fd)
+        base = pin(drive.mount)
+        if current_drive(drive).mount != drive.mount or not base.samefile(drive.mount):
+            raise ValueError("USB değişti. Hedefi tekrar seç.")
+        top = base / "Anime"
+        top.mkdir(exist_ok=True)
+        secured = pin(top)
+        series = secured / folder.name
+        series.mkdir(exist_ok=True)
+        if series.is_symlink() or series.stat().st_dev != base.stat().st_dev:
+            raise ValueError("USB klasörü geçersiz.")
+        yield series
+
+
+def clip(text, width):
+    if width < 1:
+        return ""
+    if cellwidth(text) <= width:
+        return text
+    text = text[:width-1]
+    while text and cellwidth(text) >= width:
+        text = text[:-1]
+    return text + "…"
+
+
+def columns(left, right, width):
+    left = clip(left, width - cellwidth(right) - 2)
+    return left + " " * max(1, width-cellwidth(left)-cellwidth(right)) + right
+
+
+@lru_cache(maxsize=1024)
+def relevance(key, title, alt, terms):
+    names = [norm(t) for t in (title, alt) if t]
+    for index, name in enumerate(names):
+        if name == key:
+            return 1000-index
+    if any(n.startswith(key) for n in names):
+        return 900 - min(80, len(names[0])-len(key))
+    if any(key in name for name in names):
+        return 810
+    if key in norm(terms):
+        return 700
+    if len(key) < 4 or len(key) > 90:
+        return 0
+    # Compare the typed prefix, not just the entire (often long) title.
+    best = 0
+    for name in names:
+        if len(name) < len(key)*.65:
+            continue
+        for end in range(len(key)-1, len(key)+2):
+            sample = name[:end]
+            if not sample or not set(key[:2]).intersection(sample[:3]):
+                continue
+            score = SequenceMatcher(None, key, sample, autojunk=False).ratio()
+            best = max(best, score)
+    return int(best*600)-min(len(title),70) if best >= .78 else 0
+
+
+def theme():
+    palette = [(117,234), (121,234), (231,55), (16,123), (105,234), (222,234),
+               (231,234), (147,235), (218,234), (231,237), (159,237), (16,215),
+               (231,62), (231,235), (213,235), (222,235), (141,235), (81,235),
+               (16,121), (252,234), (231,97), (230,235)]
+    if curses.COLORS < 256:
+        palette = [(6,-1),(2,-1),(7,5),(0,6),(4,-1),(3,-1),(7,-1),(6,-1),
+                   (5,-1),(7,4),(6,4),(0,3),(7,4),(7,-1),(5,-1),(3,-1),
+                   (5,-1),(6,-1),(0,2),(7,-1),(7,5),(7,-1)]
+    for i, pair in enumerate(palette, 1):
+        curses.init_pair(i, *pair)
+
+
+class Browser:
+    def __init__(self, screen, root, initial):
+        self.win = screen
+        self.width = 80
+        self.root = root
+        self.quality = {}
+        self.quality_queue = queue.Queue()
+        self.inflight = set()
+        self.quality_after = 0
+        self.last_search = ""
+        self.limit = 15
+        self.trail = []
+        self.initial = initial
+        self.mode = "catalog"
+        self.rows = []
+        self.options = []
+        self.files = []
+        self.anime = self.source = None
+        self.query = self.buf = self.note = self.problem = ""
+        self.new = set()
+        self.new_files = set()
+        self.page = self.saved_page = 0
+        self.pending = None
+        self.next_check = 0
+        self.checked = self.catalog_time = ""
+        self.chosen = []
+        self.picking = False
+        self.drives = []
+        self.drive = None
+        self.scan_at = 0
+        self.usb_error = ""
+        self.ask_target = False
+        self.cursor = -1
+        self.choices = {}
+        self.hits = []
+        self.side = 0
+        self.results = []
+        self.marked = set()
+        self.colors = False
+        if screen:
+            screen.timeout(150)
+            curses.set_escdelay(55)
+            curses.mousemask(curses.BUTTON1_CLICKED | curses.BUTTON4_PRESSED |
+                             getattr(curses,"BUTTON5_PRESSED",0))
+            curses.mouseinterval(110)
+            self.colors = curses.has_colors() and curses.COLOR_PAIRS > 22
+            if self.colors:
+                theme()
+                screen.bkgd(" ", curses.color_pair(7))
+
+    def refresh(self):
+        if not self.pending:
+            self.pending = queue.Queue()
+            threading.Thread(target=fetch_view,
+                             args=(self.mode, self.anime, self.source, self.pending),
+                             daemon=True).start()
+
+    @property
+    def site(self):
+        return provider(self.anime) if self.anime else None
+
+    def quality_tick(self):
+        now=time.monotonic()
+        changed=False
+        while not self.quality_queue.empty():
+            url,value=self.quality_queue.get()
+            self.inflight.discard(url)
+            self.quality[url]=(value,now)
+            changed=True
+        if self.mode!="catalog" or not self.results or not self.win or now<self.quality_after:
+            return changed
+        start=self.page*self.limit
+        candidates=self.results[start:start+self.limit] if len(self.buf or self.query)>=2 else []
+        if 0<=self.cursor<len(self.results):
+            chosen=self.results[self.cursor]
+            candidates=[chosen]+[a for a in self.results if norm(a.title)==norm(chosen.title)]+candidates
+        for a in candidates:
+            if len(self.inflight)>=3:
+                break
+            if a.url in self.inflight or (a.url in self.quality and now-self.quality[a.url][1]<REFRESH):
+                continue
+            self.inflight.add(a.url)
+            threading.Thread(target=quality_worker,args=(a,self.quality_queue),daemon=True).start()
+            changed=True
+        return changed
+
+    def quality_label(self,a):
+        if a.url in self.quality:
+            return self.quality[a.url][0]
+        return "…" if a.url in self.inflight else "—"
+
+    def switch(self, mode, branch=None):
+        returning = mode=="catalog" and self.mode!="catalog"
+        if self.mode=="catalog" and mode=="sources":
+            self.last_search=self.buf if not self.buf.isdecimal() else ""
+        self.cursor = -1
+        self.mode = mode
+        self.marked.clear()
+        if mode == "catalog":
+            self.trail.clear()
+        elif mode == "sources":
+            self.source = None
+            if self.site == "depo":
+                self.source = branch or ("Google Drive", "Arşiv", self.anime.url)
+        if self.site == "depo" and mode != "catalog":
+            self.files = []
+        self.page = self.saved_page if mode == "catalog" else 0
+        self.pending = None
+        self.note = self.problem = self.buf = ""
+        if returning:
+            self.buf=self.last_search
+        self.checked = self.catalog_time if mode == "catalog" else ""
+        self.chosen = []
+        self.picking = False
+        if mode != "catalog":
+            self.files = []
+            self.new_files.clear()
+        if mode == "sources":
+            self.options = []
+        self.refresh()
+
+    def receive(self):
+        mode, result, message = self.pending.get()
+        self.pending = None
+        anchor = self.row_id(self.cursor) if self.cursor >= 0 else None
+        self.next_check = time.monotonic() + REFRESH
+        if result is None:
+            self.problem = message + " · yenile ile tekrar dene"
+            return
+        self.checked = time.strftime("%H:%M:%S")
+        self.problem = ""
+        self.mode = mode
+        if mode == "catalog":
+            previous = {a.url: a.count for a in self.rows}
+            self.problem=message
+            for name in ("adonis","depo"):
+                subset=[a for a in result if provider(a)==name]
+                if subset:
+                    self.new.update(catalog_changes(subset,name))
+            if previous:
+                known_sites = {provider(a) for a in self.rows}
+                self.new.update(a.url for a in result if provider(a) in known_sites and previous.get(a.url) != a.count)
+            self.rows = result
+            self.new.intersection_update(a.url for a in result)
+            self.catalog_time = self.checked
+            if self.initial:
+                cmd, self.initial = self.initial, ""
+                if self.win:
+                    self.buf = cmd
+                else:
+                    self.query = cmd
+        elif mode == "sources":
+            self.options = result
+            if message:
+                self.note = message
+                self.page = 0
+            elif len(result) == 1 and self.site=="adonis":
+                self.source = result[0]
+                self.switch("episodes")
+        else:
+            self.source, items = result
+            names = {v.name for v in items}
+            if self.files:
+                self.new_files.update(names - {v.name for v in self.files})
+            self.files = items
+            self.marked.intersection_update(names)
+            self.new_files.intersection_update(names)
+        if anchor is not None:
+            self.cursor = -1
+            if self.mode == mode:
+                entries = self.row_ids()
+                if anchor in entries:
+                    self.cursor = entries.index(anchor)
+                    self.page = self.cursor // self.limit
+
+    def row_ids(self):
+        if self.mode == "catalog":
+            return [a.url for a in self.matches()]
+        if self.mode == "sources":
+            return self.options
+        return [v.name for v in self.files]
+
+    def row_id(self, index):
+        entries = self.row_ids()
+        return entries[index] if index < len(entries) else None
+
+    def matches(self):
+        text = self.buf if self.win and self.buf else self.query
+        if text == "yeni":
+            return [a for a in self.rows if a.url in self.new]
+        key = norm(text)
+        if not key:
+            return self.rows
+        if text.isdecimal() and 1 <= int(text) <= len(self.rows):
+            return [self.rows[int(text)-1]]
+        ranked = [(relevance(key,a.title,a.alt,a.terms),a) for a in self.rows]
+        ranked.sort(key=lambda item:-item[0])
+        return [a for score,a in ranked if score]
+
+    def poll_usb(self, force=False):
+        if not force and time.monotonic() < self.scan_at:
+            return False
+        self.scan_at = time.monotonic() + 2
+        try:
+            drives = scan_usb()
+            issue = ""
+        except ERRORS:
+            drives = []
+            issue = "USB taranamadı"
+        changed = self.drives != drives or issue != self.usb_error
+        self.drives, self.usb_error = drives, issue
+        if self.chosen and not self.ask_target and self.drive and self.drive not in drives:
+            self.ask_target = True
+            self.drive = None
+            self.buf = ""
+            self.cursor = -1
+            self.note = "USB çıkarıldı. Lütfen tekrar hedef seç."
+        elif changed and self.ask_target:
+            self.buf = ""
+            self.cursor = -1
+        return changed
+
+    def target_view(self):
+        total = total_size(self.chosen)
+        title = f"Nereye indirilsin?   /   {len(self.chosen)} video  ·  {total}"
+        lines = [(columns("  1   Bilgisayar", size(free_bytes(self.root))+" boş", self.width), True),
+                 ("      " + str(self.root), False)]
+        self.choices = {0: "1"}
+        for n, drive in enumerate(self.drives, 2):
+            status = "Seçince bağlanır"
+            if drive.boot:
+                status = "Kurulum belleği · kullanılamaz"
+            elif drive.readonly:
+                status = "Salt okunur"
+            elif drive.mount:
+                try:
+                    status = size(shutil.disk_usage(drive.mount).free) + " boş"
+                except OSError:
+                    status = "Erişim yok"
+            enabled = not (drive.boot or drive.readonly)
+            if enabled:
+                self.choices[len(lines)] = str(n)
+            num = f"{n:3}" if enabled else "  ×"
+            lines.append((columns(f"{num}   USB  ·  {drive.name}", status, self.width), enabled))
+            lines.append((f"      {drive.fs.upper()}   {drive.mount or drive.device}", False))
+        if not self.drives:
+            lines += [("", False), (self.usb_error or "  ○   USB bekleniyor…", False),
+                      ("      Belleği takınca burada görünecek.", False)]
+        return title, lines, "↑ ↓ seç   Enter devam   Esc iptal", "Hedef numarası"
+
+    def view(self):
+        h,w = self.win.getmaxyx() if self.win else (26,100)
+        self.side = 34 if w>=103 and h>=22 else 0
+        self.width = max(22,w-self.side-8)
+        self.choices = {}
+        if self.chosen:
+            if self.ask_target:
+                return self.target_view()
+            title = f"İndirme onayı   /   {self.anime.title}"
+            name = "USB  ·  " + self.drive.name if self.drive else "Bilgisayar"
+            lines = [(columns(name, total_size(self.chosen), self.width), True),
+                     (str(self.folder), False), ("", False)]
+            if self.source[0] == "Google Drive":
+                lines.append(("Drive büyük videoları virüs taramasından geçiremeyebilir.", False))
+            lines.append((f"Seçilen videolar  ·  {len(self.chosen)}", True))
+            lines.extend((v.name.removeprefix("[Adonis] "), False) for v in self.chosen)
+            return title, lines, "e onayla   Esc hedefe dön   Enter iptal", "Başlat? [e/H]"
+        if self.mode == "catalog":
+            found = self.results = self.matches()
+            title = f"Katalog   /   {len(found)} kayıt"
+            if self.width>=66:
+                title += "     ·     Site ve çözünürlük"
+            if self.query:
+                title += "  ·  " + self.query
+            if self.new:
+                title += f"   ★ {len(self.new)} güncelleme"
+            lines = []
+            if not self.win and (self.query and self.query!="yeni") and len(found)<=6:
+                for a in found:
+                    if a.url not in self.quality:
+                        q=queue.Queue()
+                        quality_worker(a,q)
+                        self.quality[a.url]=(q.get()[1],time.monotonic())
+            for i, a in enumerate(found, 1):
+                mark = a.url in self.new
+                num = self.buf if self.buf.isdecimal() and len(found)==1 else i
+                left = f"{num:>3}   " + ("★ " if mark else "") + a.title
+                src="Adonis" if provider(a)=="adonis" else "Depo"
+                quality=self.quality_label(a)
+                meta=f"{src:<6}  {quality:>10}"
+                if self.width>=66:
+                    meta=f"{SITES[provider(a)]:<13}  {quality:>10}"
+                    meta=f"{a.count:>10}   "+meta
+                lines.append((columns(left,meta,self.width),mark))
+            hint = "↑ ↓ seç   Enter aç / ilerle   ← → sayfa   liste tümü   yeni"
+            prompt = "Anime ara veya numara gir"
+        elif self.mode == "sources":
+            title = self.anime.title + ("   /   Klasör seç" if self.site=="depo" else "   /   Kaynak seç")
+            lines = [(columns(f"{i:3}   {quality}",host,self.width) if self.site=="depo" else columns(f"{i:3}   {host}", quality, self.width), False)
+                     for i, (host, quality, _) in enumerate(self.options, 1)]
+            hint = "↑ ↓ seç   Enter aç   veya kaynak numarasını yaz"
+            prompt = "Kaynak [1]"
+        else:
+            quality=resolution([self.source[1]]+[v.name for v in self.files])
+            title = f"{self.anime.title}   /   {len(self.files)} video  ·  {quality}  {self.source[0]}"
+            lines = []
+            for i, v in enumerate(self.files, 1):
+                short = v.name.removeprefix("[Adonis] ").removeprefix(self.anime.title + " - ")
+                if self.site=="depo":
+                    short = re.sub(r"^(?:\[[^]]+\]\s*)+", "", short)
+                short = re.sub(r"\s*(?:\[[^]]+\])+\.[a-zA-Z0-9]+$", "", short).replace("_", "  ")
+                marked = v.name in self.new_files
+                tick = "✓" if v.name in self.marked else "□"
+                short = re.sub(r"^0*"+str(i)+r"\s+", "", short)
+                left = f"{i:3}  {tick}  " + ("★ " if marked else "") + short
+                marked = marked or v.name in self.marked
+                quality=resolution([v.name])
+                if quality=="Belirsiz":
+                    quality=resolution([self.source[1]])
+                right=f"{quality}   {size(v.size)}" if self.width>=52 else size(v.size)
+                lines.append((columns(left, right, self.width), marked))
+            hint = "↑ ↓ seç   indir 3   indir 1,4-6   indir hepsi   kaynak"
+            prompt = "Sıra veya hepsi" if self.picking else "Komut"
+            if self.new_files:
+                title = f"★ {len(self.new_files)} yeni  ·  " + title
+        self.choices = {i: str(i+1) for i in range(len(lines))}
+        if not lines and self.pending:
+            lines = [("  Liste hazırlanıyor…", True)]
+        elif not lines and self.mode=="catalog":
+            lines = [("  Henüz güncelleme yok." if self.query=="yeni" else "  Sonuç yok. Adın bir kısmını yaz veya Esc ile temizle.",True)]
+        return title, lines, hint, prompt
+
+    @property
+    def folder(self):
+        base = Path(self.drive.mount) / "Anime" if self.drive else self.root
+        if self.site=="depo":
+            base = base / "Anime Deposu" if not self.drive else base
+            suffix = " - " + self.source[1] if self.trail and self.source else ""
+            return base / filename(("Depo - " if self.drive else "") + self.anime.title + suffix)
+        return base / filename(self.anime.title)
+
+    def shortcuts(self, prompt):
+        if not prompt:
+            return [[("Ctrl+C", "Durdur", None)]]
+        nav = [("↑ ↓", "Gez", curses.KEY_DOWN), ("← →", "Sayfa", curses.KEY_RIGHT)]
+        back = ("Esc", "Geri", "\x1b")
+        end = [("F5", "Yenile", curses.KEY_F5), ("F10", "Çık", curses.KEY_F10)]
+        if self.chosen:
+            if self.ask_target:
+                return [[("Enter", "Hedefi seç", "\n"), back, nav[0]], end]
+            return [[("Enter", "İndirmeyi başlat", "\n"), ("Esc", "Hedefi değiştir", "\x1b")],
+                    [("H", "İptal", "h"), nav[1], end[1]]]
+        if self.mode == "catalog":
+            return [[("Enter", "Animeyi aç", "\n"), ("Tab", "Adı tamamla", "\t"),
+                     ("Esc", "Aramayı sil", "\x1b")],
+                    nav + [("F3", "Yeniler" if self.query != "yeni" else "Tümü", curses.KEY_F3)] + end]
+        if self.mode == "sources":
+            return [[("Enter", "Kaynağı aç", "\n"), back, nav[0]], end]
+        count = len(self.marked)
+        action = f"{count} bölümü indir" if count else "Bu bölümü indir"
+        if self.marked:
+            back = ("Esc", "Seçimi sil", "\x1b")
+        if self.win and self.win.getmaxyx()[1] < 70:
+            return [[("Enter", "İndir", "\n"), ("Boşluk", "Seç", " "),
+                     ("A", "Tümü", "a")],
+                    [back, nav[0], nav[1], end[1]]]
+        return [[("Enter", action, "\n"), ("Boşluk", "İşaretle", " "),
+                 ("A", "Seçimi sil" if count and count == len(self.files) else "Tümünü seç", "a")],
+                [back] + nav + [("F2", "Kaynak", curses.KEY_F2)] + end]
+
+    def draw(self, title, lines, hint, prompt):
+        h, w = self.win.getmaxyx() if self.win else (26, 100)
+        self.limit = max(1, h-11)
+        self.pages = max(1, (len(lines)+self.limit-1)//self.limit)
+        if self.choices and self.cursor not in self.choices:
+            self.cursor = next((x for x in self.choices if x >= self.page*self.limit), 0)
+        if self.cursor in self.choices:
+            self.page = self.cursor//self.limit
+        self.page = min(self.pages-1, max(0, self.page))
+        start = self.page*self.limit
+        visible = lines[start:start+self.limit]
+        note = self.note or (self.problem if not self.chosen else "")
+        if not self.win:
+            print(title, *(s for s, _ in visible), note, hint, sep="\n")
+            return
+        win = self.win
+        win.erase()
+        self.hits = []
+        def style(n, bold=False):
+            a = curses.color_pair(n) if self.colors else (curses.A_REVERSE if n in (3,4,12,13,19,21) else 0)
+            return a | (curses.A_BOLD if bold else 0)
+        def put(y, x, s, color=7, bold=False):
+            if 0 <= y < h and 0 <= x < w:
+                try:
+                    win.addstr(y, x, clip(s, w-x-int(y==h-1)), style(color,bold))
+                except curses.error:
+                    pass
+        def fill(y,x,width,s,c,b=False):
+            s = clip(s,width)
+            put(y,x,s+" "*max(0,width-cellwidth(s)),c,b)
+        if w < 48 or h < 16:
+            put(0, 0, "Pencereyi büyüt  ·  48 × 16", 6, True)
+            win.refresh()
+            return
+        side = self.side
+        right = w-side-2
+        catalog = self.mode=="catalog"
+        episodes = self.mode=="episodes" and not self.chosen
+        focused = self.results[self.cursor] if catalog and 0 <= self.cursor < len(self.results) else self.anime
+        usb = self.usb_error or (f"● USB × {len(self.drives)}" if self.drives else "○ USB yok")
+        status = "Yenileniyor…" if self.pending else (self.checked or "—")
+        if w>=111 and not self.pending:
+            status = "Son kontrol  "+status
+        fill(0,0,w,"",14)
+        if catalog:
+            put(0,1,"  ◢  ANİME ARAMA  ",3,True)
+        else:
+            fill(0,1,19,"  "+SITES[self.site],3,True)
+        stage = 3 if not prompt else (2 if self.chosen else 0 if catalog else 1)
+        x = 30
+        if w>=104:
+            for i,s in enumerate(("Keşfet","Bölümler","Hedef","İndir")):
+                put(0,x,s,16 if i==stage else 8,i==stage)
+                x += len(s)+1
+                if i < 3:
+                    put(0,x,"›",17)
+                    x+=2
+        if w>=70:
+            put(0,w-18-len(status),status,8)
+        put(0,w-14,usb,18 if self.drives else 8,True)
+        put(2,2,clip(title,right-14),1,True)
+        put(2,right-10,f"{self.page+1:>3} / {self.pages}",9,True)
+        # The search box is always live. The faint extension is a suggestion.
+        focus = None
+        if catalog:
+            tag = "  ARA  "
+            fill(4,2,right-2,"",10)
+            put(4,2,tag,13,True)
+            x = 3+len(tag)
+            text = self.buf
+            if not text:
+                put(4,x,clip("Bir anime adı yaz…",right-x-1),11)
+            elif focused and not text.isdecimal():
+                if focused.title.casefold().startswith(text.casefold()):
+                    put(4,x,clip(text+focused.title[len(text):],right-x-1),11)
+                elif norm(text) != norm(focused.title):
+                    put(4,x,clip(text+"   →   "+focused.title,right-x-1),11)
+            shown=clip(text,right-x-2)
+            if shown:
+                put(4,x,shown,10,True)
+            focus = (4,x+cellwidth(shown))
+        else:
+            if self.chosen:
+                guide = ("Bilgisayarını veya USB belleğini seç." if self.ask_target
+                         else "Dosyaları ve kayıt yerini kontrol et.")
+            elif episodes:
+                n = len(self.marked)
+                guide = (f"✓ {n} bölüm seçildi   ·   {total_size(v for v in self.files if v.name in self.marked)}"
+                         if n else "Tek bölüm için Enter, birden fazlası için Boşluk.")
+            else:
+                guide = "Bir indirme kaynağı seç."
+            if self.buf:
+                guide = "Seçim   ›   " + self.buf
+            if self.picking and episodes and not self.buf:
+                guide = "Bölümleri Boşluk ile işaretle veya A ile tümünü seç."
+            fill(4,2,right-2,"  "+guide if prompt else "  Aktarım sürüyor…",10,True)
+        put(5,2,"─"*(right-2),5)
+        for j,(s, special) in enumerate(visible):
+            y=6+j
+            idx=start+j
+            on = idx == self.cursor and idx in self.choices and prompt
+            if idx in self.choices:
+                self.hits.append((y,2,right,("row",idx)))
+            if on:
+                fill(y,2,right-2," ▸ "+s,4,True)
+            else:
+                fill(y,2,right-2,"   "+s,2 if special else 7 if j%2==0 else 20,special)
+                if idx in self.choices and not special:
+                    put(y,5,s[:3],1,True)
+                    if catalog or episodes:
+                        meta = s.rsplit("  ",1)[-1].strip()
+                        if meta:
+                            put(y,5+cellwidth(s)-cellwidth(meta),meta,9 if catalog else 1)
+        if side:
+            self.panel(put,fill,h,w,focused,catalog,prompt)
+        put(h-5,2,"─"*(w-4),5)
+        if note:
+            put(h-4,2,note,6,True)
+        elif catalog and focused:
+            origin="Site etiketi" if provider(focused)=="adonis" else "Dosya ve klasör adları"
+            put(h-4,2,clip("  "+SITES[provider(focused)]+"   ·   "+origin+"   ·   "+focused.title,w-4),9)
+        elif episodes and self.files and self.cursor>=0:
+            put(h-4,2,clip("  "+self.files[self.cursor].name,w-4),1)
+        elif self.chosen:
+            put(h-4,2,"  "+("USB takarsan listede görünür." if self.ask_target else str(self.folder)),1)
+        for j,row in enumerate(self.shortcuts(prompt)):
+            x=2
+            y=h-3+2*j
+            for i,(key,label,action) in enumerate(row):
+                k=" "+key+" "
+                length=cellwidth(k)+1+cellwidth(label)
+                if x+length>=w:
+                    break
+                color = (19 if i==0 else 21 if i==1 else 12) if j==0 else 13
+                put(y,x,k,color,True)
+                put(y,x+cellwidth(k)+1,label,7,True)
+                self.hits.append((y,x,x+length,action))
+                x+=length+(4 if w>=104 else 2)
+        try:
+            curses.curs_set(1 if focus else 0)
+            if focus:
+                win.move(*focus)
+        except curses.error:
+            pass
+        win.refresh()
+
+    def panel(self,put,fill,h,w,anime,catalog,prompt):
+        # Layered sunset and skyline drawn with ordinary terminal glyphs.
+        x=w-self.side
+        width=self.side-2
+        for y in range(2,h-5):
+            fill(y,x,width,"",14)
+        art = [
+            ("    ✦                ·     ",18),
+            ("           ▄████▄       ✧  ",16),
+            ("   ·     ▄████████▄        ",16),
+            ("        ████████████   ·   ",15),
+            ("        ▀▀▀▀▀▀▀▀▀▀▀▀       ",15),
+            ("  ▄   ▄  ▀▀▀▀▀▀▀▀▀▀   ▄    ",17),
+            (" ▄█▄ ██ ▄  ▄▄ ▄  ▄ █▄ █▄ ▄ ",17),
+            (" █████▄███▄████▄██████████ ",18)]
+        top=3
+        if h>=27:
+            for line,color in art:
+                put(top,x+(width-len(line))//2,line,color)
+                top+=1
+            top+=1
+        def line(text,color=14,bold=False):
+            nonlocal top
+            if top<h-5:
+                put(top,x+2,clip(text,width-4),color,bold)
+            top+=1
+        line("◆  "+("ANİME KARTI" if catalog else "İNDİRME ÖZETİ"),18,True)
+        top+=1
+        if not anime:
+            line("Bir anime ara",8)
+            return
+        for part in textwrap.wrap(anime.title,width-5)[:3]:
+            line(part,14,True)
+        if catalog and anime.alt and norm(anime.alt)!=norm(anime.title):
+            line(anime.alt,8)
+        top+=1
+        if catalog:
+            line(SITES[provider(anime)]+"  ·  "+self.quality_label(anime),16,True)
+        if provider(anime)=="depo":
+            if not catalog:
+                line("Anime Deposu  ·  Arşiv",16,True)
+        else:
+            line(f"★ {anime.score or '—'}  ·  {anime.kind}  ·  {anime.count}",16,True)
+        if catalog:
+            line(anime.state,18)
+            top+=1
+            for genre in anime.genres.split(" · "):
+                line("  ▸ "+genre,15)
+        else:
+            if self.source:
+                line(self.source[0]+"   "+self.source[1],8)
+            top+=1
+            group = self.chosen or [v for v in self.files if v.name in self.marked]
+            line(f"{len(group)} bölüm seçildi" if group else "Bölüm seç",15,True)
+            if group:
+                line(total_size(group),18,True)
+            if self.chosen and not self.ask_target:
+                line(self.drive.name if self.drive else "Bilgisayar",16)
+        if top < h-8:
+            put(h-8,x+2,"─"*(width-4),17)
+            put(h-7,x+2,"●  2 dk'da bir yenilenir",8)
+
+    def transfer(self):
+        self.page = 0
+        self.choices = {}
+        failed = []
+        with destination(self.folder, self.drive) as folder:
+            check_space(folder, self.chosen, self.drive)
+            for i, video in enumerate(self.chosen, 1):
+                def progress(msg):
+                    match = re.search(r"%\s*([\d.]+)", msg)
+                    width = max(8, min(60, self.width-4))
+                    done = int(width*float(match[1])/100) if match else 0
+                    bar = "━"*done + "─"*(width-done)
+                    self.draw(f"İndiriliyor   /   {i} / {len(self.chosen)}",
+                              [(video.name, False), (bar, True), (msg, True),
+                               (str(self.folder), False)], "Ctrl+C durdur", "")
+                progress("Bağlanıyor…")
+                try:
+                    if self.drive and current_drive(self.drive) != self.drive:
+                        raise ValueError("USB değişti. İndirme durduruldu.")
+                    download(video, folder, progress)
+                except ERRORS as e:
+                    failed.append(error(e))
+                    if self.drive and (isinstance(e, OSError) or "USB" in str(e)):
+                        raise ValueError("USB aktarımı durdu. " + error(e)) from e
+        self.note = (f"{len(failed)} hata · " + failed[0] if failed else "✓ Tamamlandı  ·  " + str(self.folder))
+        if self.win:
+            curses.flushinp()
+
+    def choose_target(self, cmd):
+        key = norm(cmd)
+        if key in ("geri", "iptal", "h", "hayir"):
+            self.chosen = []
+            self.page = self.preconfirm
+            self.ask_target = False
+            return
+        if key == "yenile":
+            self.poll_usb(True)
+            return
+        if key in ("1", "pc", "bilgisayar"):
+            drive = None
+        elif key == "usb" and len(self.drives) == 1:
+            drive = self.drives[0]
+        elif cmd.isdecimal() and 2 <= int(cmd) <= len(self.drives)+1:
+            drive = self.drives[int(cmd)-2]
+        else:
+            raise ValueError("Bilgisayar için 1, USB için listede görünen numarayı gir.")
+        if drive:
+            drive = current_drive(drive, mount=True)
+        if drive and (Path(drive.mount) / "Anime").is_symlink():
+            raise ValueError("USB üzerindeki Anime klasörü bir bağlantı.")
+        self.drive = drive
+        check_space(self.folder, self.chosen, drive)
+        self.page = 0
+        self.ask_target = False
+
+    def command(self, cmd):
+        key = norm(cmd)
+        self.note = ""
+        if key in ("q", "cikis"):
+            raise SystemExit
+        if self.chosen:
+            if self.ask_target:
+                self.choose_target(cmd)
+                return
+            if key == "geri":
+                self.ask_target = True
+                self.page = 0
+                return
+            try:
+                if key in ("e", "evet"):
+                    self.transfer()
+                    self.marked.clear()
+            finally:
+                self.chosen = []
+                self.page = self.preconfirm
+                self.drive = None
+            return
+        if key == "yenile":
+            self.refresh()
+            return
+        if key in ("geri", "liste"):
+            if self.picking:
+                self.picking = False
+            elif self.mode != "catalog":
+                if self.site=="depo" and self.trail:
+                    self.switch("sources",self.trail.pop())
+                else:
+                    self.switch("catalog")
+            else:
+                self.query = ""
+                self.page = 0
+            return
+        if cmd in ("<", ">") or (not cmd and self.mode == "catalog"):
+            self.page = (self.page + (-1 if cmd == "<" else 1)) % self.pages
+            return
+        if self.mode == "catalog":
+            if not self.rows:
+                self.initial = cmd
+                return
+            found = self.matches()
+            if cmd.isdecimal() and 1 <= int(cmd) <= len(found):
+                self.anime = found[int(cmd)-1]
+            else:
+                old = self.query
+                self.query = "yeni" if key == "yeni" else cmd
+                found = self.matches()
+                if not found:
+                    self.note = "Henüz güncelleme yok." if key == "yeni" else "Eşleşme bulunamadı."
+                    self.query = old
+                    return
+                if len(found) != 1 or key == "yeni":
+                    self.page = 0
+                    return
+                self.anime = found[0]
+                self.query = old
+            self.saved_page = self.page
+            self.switch("sources")
+        elif self.mode == "sources":
+            if not self.options:
+                return
+            cmd = cmd or "1"
+            if not cmd.isdecimal() or not 1 <= int(cmd) <= len(self.options):
+                raise ValueError("Listeden bir kaynak numarası seç.")
+            option = self.options[int(cmd)-1]
+            if self.site == "depo":
+                self.trail.append(self.source)
+                if option[0]=="Klasör":
+                    self.switch("sources",option)
+                    return
+            self.source = option
+            self.switch("episodes")
+        elif key == "kaynak":
+            self.switch("sources",self.trail.pop() if self.trail else None)
+        elif self.files:
+            if not cmd:
+                self.page = (self.page+1) % self.pages
+                return
+            if norm(cmd.split()[0]) == "indir":
+                cmd = cmd.partition(" ")[2].strip()
+                if not cmd:
+                    self.picking = True
+                    return
+            self.chosen = [self.files[i] for i in selection(cmd, len(self.files))]
+            self.picking = False
+            self.preconfirm, self.page = self.page, 0
+            self.drive = None
+            self.ask_target = True
+            self.poll_usb(True)
+
+    def handle(self,k):
+        if k == curses.KEY_MOUSE:
+            try:
+                _,x,y,_,event=curses.getmouse()
+            except curses.error:
+                return
+            if event & curses.BUTTON4_PRESSED:
+                k=curses.KEY_UP
+            elif event & getattr(curses,"BUTTON5_PRESSED",0):
+                k=curses.KEY_DOWN
+            elif event & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED):
+                k=next((action for row,l,r,action in self.hits if y==row and l<=x<r), None)
+                if isinstance(k,tuple):
+                    self.cursor=k[1]
+                    if self.mode=="episodes" and not self.chosen:
+                        k=" "
+                    else:
+                        return
+                if k is None:
+                    return
+            else:
+                return
+        if k==curses.KEY_F10:
+            raise SystemExit
+        catalog=self.mode=="catalog"
+        episodes=self.mode=="episodes" and not self.chosen
+        self.note=""
+        if k=="\x1b":
+            if self.buf:
+                self.buf=""
+                self.cursor=-1
+                self.page=0
+            elif episodes and self.marked:
+                self.marked.clear()
+                self.picking=False
+            else:
+                self.cursor=-1
+                self.command("geri")
+            return
+        if k in ("\n","\r",curses.KEY_ENTER):
+            cmd=self.buf.strip()
+            if catalog and self.win:
+                if norm(cmd) not in ("q","cikis","liste","geri","yenile","yeni") and cmd not in ("<",">"):
+                    if self.cursor not in self.choices:
+                        self.note="Sonuç yok. Başka bir ad dene."
+                        return
+                    self.anime=self.results[self.cursor]
+                    self.saved_page=self.page if not cmd else 0
+                    self.switch("sources")
+                    return
+            if not cmd and self.win and self.chosen and not self.ask_target:
+                cmd="e"
+            elif not cmd and episodes and self.marked:
+                cmd=",".join(str(i+1) for i,v in enumerate(self.files) if v.name in self.marked)
+            elif not cmd and self.cursor in self.choices:
+                cmd=self.choices[self.cursor]
+            self.cursor=-1
+            self.buf=""
+            self.command(cmd)
+            return
+        if k=="\t" and catalog and self.cursor in self.choices:
+            self.buf=self.results[self.cursor].title
+            self.cursor=self.page=0
+        elif k in (curses.KEY_BACKSPACE,"\x7f","\b","\x15"):
+            self.buf="" if k=="\x15" else self.buf[:-1]
+            self.cursor=-1
+            self.page=0
+        elif k==curses.KEY_F5:
+            self.quality.clear()
+            self.poll_usb(True)
+            if not self.chosen:
+                self.refresh()
+        elif k==curses.KEY_F3 and catalog:
+            self.query="" if self.query=="yeni" else "yeni"
+            self.buf=""
+            self.cursor=-1
+            self.page=0
+        elif k==curses.KEY_F2 and episodes:
+            self.command("kaynak")
+        elif k in (curses.KEY_UP,curses.KEY_DOWN) and self.choices:
+            keys=list(self.choices)
+            step=1 if k==curses.KEY_DOWN else -1
+            self.cursor=keys[(keys.index(self.cursor)+step)%len(keys)]
+            self.page=self.cursor//self.limit
+            if not catalog:
+                self.buf=""
+        elif k in (curses.KEY_RIGHT,curses.KEY_NPAGE,curses.KEY_LEFT,curses.KEY_PPAGE):
+            self.cursor=-1
+            self.page=(self.page+(1 if k in (curses.KEY_RIGHT,curses.KEY_NPAGE) else -1))%self.pages
+        elif episodes and not self.buf and self.files and k in ("a","A"," "):
+            if k==" ":
+                self.marked.symmetric_difference_update([self.files[self.cursor].name])
+            else:
+                self.marked=set() if len(self.marked)==len(self.files) else {v.name for v in self.files}
+        elif self.chosen and not self.ask_target and k in ("h","H"):
+            self.command("h")
+        elif isinstance(k,str) and k.isprintable() and len(self.buf)<256:
+            if catalog:
+                self.query=""
+                self.page=0
+            self.cursor=-1
+            self.buf+=k
+
+    def run(self):
+        self.refresh()
+        dirty = True
+        while True:
+            if self.quality_tick():
+                dirty=True
+            if self.poll_usb():
+                dirty = True
+            if self.pending and not self.chosen and (not self.buf or self.mode=="catalog" or not self.choices):
+                if not self.win or not self.pending.empty():
+                    self.receive()
+                    dirty = True
+                    continue
+            if not self.pending and not self.chosen and time.monotonic() >= self.next_check:
+                self.refresh()
+                dirty = True
+            if dirty:
+                view = self.view()
+                self.draw(*view)
+                dirty = False
+            if self.win:
+                try:
+                    k = self.win.get_wch()
+                except curses.error:
+                    continue
+            else:
+                self.buf = input(view[-1] + " › ")
+                k = "\n"
+            dirty = True
+            try:
+                self.quality_after=time.monotonic()+0.35
+                self.handle(k)
+            except ERRORS as e:
+                self.note = error(e)
+
+
+def error(e):
+    if isinstance(e, requests.RequestException):
+        return "Bağlantı kurulamadı veya kesildi. Tekrar dene."
+    return clean(e)[:260]
+
+
+def default_dir():
+    if shutil.which("xdg-user-dir"):
+        p = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True)
+        if p.returncode == 0 and p.stdout.strip():
+            return Path(p.stdout.strip()) / "Anime"
+    return Path.home() / "Downloads" / "Anime"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ad", nargs="*", help="Anime adı")
+    parser.add_argument("-o", "--klasor", type=Path, help="Kayıt klasörü")
+    args = parser.parse_args()
+    root = (args.klasor or default_dir()).expanduser().absolute()
+    initial = " ".join(args.ad)
+    if sys.stdin.isatty() and sys.stdout.isatty() and os.getenv("TERM") != "dumb":
+        curses.wrapper(lambda win: Browser(win, root, initial).run())
+    else:
+        Browser(None, root, initial).run()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        print("\nÇıkıldı. Yarım kalan indirmeler .part olarak saklanır.")
+    except ERRORS as e:
+        sys.exit("Hata: " + error(e))
