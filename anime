@@ -38,6 +38,8 @@ LANGS = {
         "new": "Yeniler", "pick_target": "Hedefi seç", "start_dl": "İndirmeyi başlat",
         "chg_target": "Hedefi değiştir", "cancel": "İptal", "lang_menu": "Dil Seç / Language",
         "lang_hint": "↑↓ Seç · Enter Onayla · Esc İptal", "lang_changed": "Dil değiştirildi: ",
+        "catalog_word": "Katalog", "entries": "kayıt", "site_res": "Site ve çözünürlük",
+        "auto_refresh": "2 dk'da bir yenilenir",
     },
     "en": {
         "search": "Search", "status": "Status", "details": "Details", "summary": "Summary",
@@ -49,6 +51,8 @@ LANGS = {
         "new": "New", "pick_target": "Select target", "start_dl": "Start download",
         "chg_target": "Change target", "cancel": "Cancel", "lang_menu": "Language / Dil Seç",
         "lang_hint": "↑↓ Select · Enter Apply · Esc Cancel", "lang_changed": "Language set: ",
+        "catalog_word": "Catalog", "entries": "items", "site_res": "Source & quality",
+        "auto_refresh": "Refreshes every 2m",
     },
     "es": {
         "search": "Buscar", "status": "Estado", "details": "Detalles", "summary": "Resumen",
@@ -60,6 +64,8 @@ LANGS = {
         "new": "Nuevos", "pick_target": "Elegir destino", "start_dl": "Iniciar descarga",
         "chg_target": "Cambiar destino", "cancel": "Cancelar", "lang_menu": "Idioma / Language",
         "lang_hint": "↑↓ Elegir · Enter Aplicar · Esc Cancelar", "lang_changed": "Idioma: ",
+        "catalog_word": "Catálogo", "entries": "títulos", "site_res": "Fuente y calidad",
+        "auto_refresh": "Actualiza cada 2m",
     },
     "ru": {
         "search": "Поиск", "status": "Статус", "details": "Детали", "summary": "Сводка",
@@ -71,6 +77,8 @@ LANGS = {
         "new": "Новые", "pick_target": "Выбрать цель", "start_dl": "Скачать",
         "chg_target": "Сменить цель", "cancel": "Отмена", "lang_menu": "Язык / Language",
         "lang_hint": "↑↓ Выбор · Enter Применить · Esc Отмена", "lang_changed": "Язык: ",
+        "catalog_word": "Каталог", "entries": "записей", "site_res": "Источник и качество",
+        "auto_refresh": "Обновление каждые 2м",
     },
     "zh": {
         "search": "搜索", "status": "状态", "details": "详情", "summary": "摘要",
@@ -82,6 +90,8 @@ LANGS = {
         "new": "最新", "pick_target": "选择位置", "start_dl": "开始下载",
         "chg_target": "更改位置", "cancel": "取消", "lang_menu": "语言 / Language",
         "lang_hint": "↑↓ 选择 · Enter 确认 · Esc 取消", "lang_changed": "语言已切换: ",
+        "catalog_word": "目录", "entries": "项", "site_res": "来源与画质",
+        "auto_refresh": "每2分钟刷新",
     },
 }
 LANG_FILE = Path.home() / ".cache" / "adonis-anime" / "lang.txt"
@@ -1084,9 +1094,9 @@ class Browser:
             return title, lines, "e onayla   Esc hedefe dön   Enter iptal", "Başlat? [e/H]"
         if self.mode == "catalog":
             found = self.results = self.matches()
-            title = f"Katalog   /   {len(found)} kayıt"
+            title = f"{self.t('catalog_word')}   /   {len(found)} {self.t('entries')}"
             if self.width>=66:
-                title += "     ·     Site ve çözünürlük"
+                title += "     ·     " + self.t("site_res")
             if self.query:
                 title += "  ·  " + self.query
             if self.new:
@@ -1364,26 +1374,26 @@ class Browser:
         # Right Details box
         if side:
             self.panel(put, fill, box, h, w, focused, catalog, prompt)
-        # Bottom rounded shortcut bar
+        # Bottom rounded shortcut bar (always visible)
         box(h-3, 1, 3, w-2, "", 5)
+        rows = self.shortcuts(prompt)
+        items = [it for r in rows for it in r]
+        x = 3
+        for i, (key, label, action) in enumerate(items):
+            part = f"{key} {label}"
+            length = cellwidth(part)
+            if x + length >= w - 3:
+                break
+            if i > 0:
+                put(h-2, x, "│", 5)
+                x += 2
+            put(h-2, x, key, 15 if i%2==0 else 18, True)
+            put(h-2, x+cellwidth(key)+1, label, 8)
+            self.hits.append((h-2, x, x+length, action))
+            x += length + 1
         if note:
-            put(h-2, 3, clip(note, w-6), 6, True)
-        else:
-            rows = self.shortcuts(prompt)
-            items = [it for r in rows for it in r]
-            x = 3
-            for i, (key, label, action) in enumerate(items):
-                part = f"{key} {label}"
-                length = cellwidth(part)
-                if x + length >= w - 3:
-                    break
-                if i > 0:
-                    put(h-2, x, "│", 5)
-                    x += 2
-                put(h-2, x, key, 15 if i%2==0 else 18, True)
-                put(h-2, x+cellwidth(key)+1, label, 8)
-                self.hits.append((h-2, x, x+length, action))
-                x += length + 1
+            nx = max(3, right - cellwidth(note) - 2)
+            put(4, nx, clip(note, right - nx - 2), 6, True)
         try:
             curses.curs_set(1 if focus else 0)
             if focus:
@@ -1445,7 +1455,7 @@ class Browser:
                 line(self.drive.name if self.drive else "Bilgisayar",16)
         if top < h-8:
             put(h-8,x+2,"─"*(width-4),17)
-            put(h-7,x+2,"●  2 dk'da bir yenilenir",8)
+            put(h-7,x+2,"●  "+self.t("auto_refresh"),8)
 
     def transfer(self):
         self.page = 0
