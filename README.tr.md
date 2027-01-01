@@ -26,6 +26,12 @@ Anime adını yaz, kaynakları karşılaştır ve seçtiğin bölümleri bilgisa
 
 **F6** veya **Ctrl+L** ile Kitaplık açılır. İndirme dizini, geçmişteki tamamlanmış hedefler ve bağlı USB'nin Anime dizini taranır. USB kökünde ve bir alt klasöründeki videolar da görünür. **F5** listeyi yeniler. Klasörde **Enter** bölümleri açar. Videoda **Enter** mpv ile oynatır. **Esc** geri döner.
 
+**Kaldığın yer** — Kitaplık son açtığın klasörü seçer. Klasör satırında sıradaki video, kayıtlı dakika ve tamamlanan video sayısı görünür. Klasörü açınca **Enter** ile kaldığın yerden devam edebilirsin. **✓** sonuna kadar oynatılmış videoyu, **▶** yarım kalan videoyu gösterir. Atladığın bölüm tamamlanmış sayılmaz.
+
+mpv aynı klasördeki bir sonraki videoya otomatik geçer. Dosya adları sayısal sıraya göre dizilir. Son dosyadan sonra oynatma durur. Farklı sezonları veya ekstraları ayrı klasörlere koyabilirsin.
+
+Konum oynatma sırasında iki saniyede bir ve normal kapanışta kaydedilir. Geçmiş yalnızca Kitaplık üzerinden başlatılan oynatmalar için tutulur. Kayıtlar bu bilgisayarda dosya yoluna bağlıdır. Dosyayı taşırsan veya USB başka bir yola bağlanırsa eski konum eşleşmeyebilir. Geçmişi sıfırlamak için uygulamayı ve mpv'yi kapattıktan sonra durum dizinindeki `watch-v1.jsonl` dosyasını kaldırabilirsin.
+
 Oynatma için mpv komutu PATH üzerinde bulunmalı. Fedora'da `sudo dnf install mpv` kullanabilirsin. **V** ile uygulama profili ve kendi mpv ayarların arasında geçebilirsin. Uygulama profili [Anime4K v4.0](https://github.com/bloc97/Anime4K) için altı filtreyi, renk bantlarını azaltma ayarını, stereo sesi ve öncelikle Türkçe altyazıyı kullanır. Oynatıcıda **F2** filtreleri açar, **F3** kapatır. Bu işlem görüntüyü oynatırken ölçekler. Dosyanın çözünürlüğü değişmez.
 
 mpv ve Haruna ayarlarına yazılmaz. Filtreler ve Lua betiği önbellekte tutulur. Linux'ta VAAPI, diğer sistemlerde otomatik donanım hızlandırma seçilir. uosc gibi kişisel eklentiler paketlenmez.

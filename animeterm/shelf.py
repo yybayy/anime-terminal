@@ -3,12 +3,16 @@ import queue
 import threading
 
 from .core import ERRORS, clean, columns, error, size
+from .media import episode_number
 from .player import library, play
+from .watch import Watch, clock
 
 
 class Shelf:
     def open_library(self):
         self.panel("library")
+        if not hasattr(self, "watch"):
+            self.watch = Watch()
         self.shelf = {}
         self.shelf_items = []
         self.shelf_queue = None
@@ -28,13 +32,32 @@ class Shelf:
             target=scan, args=(self.shelf_queue, self.jobs_list), daemon=True
         ).start()
 
+    def preferred(self):
+        if self.open_folder:
+            return self.watch.summary(self.shelf[self.open_folder])[0]
+        latest = max(
+            self.shelf,
+            key=lambda folder: max(self.watch.get(p).order for p in self.shelf[folder]),
+            default=None,
+        )
+        return list(self.shelf).index(latest) if latest else 0
+
     def shelf_tick(self):
+        changed = self.watch.refresh()
+        if changed and self.open_folder and self.player is not None:
+            # Follow autoplay unless the user is browsing a different selection.
+            selected = self.shelf[self.open_folder][self.cursor]
+            if selected == getattr(self, "playing_path", None):
+                self.cursor = self.preferred()
+                self.playing_path = self.shelf[self.open_folder][self.cursor]
+
         if self.shelf_queue and not self.shelf_queue.empty():
             self.shelf, self.overlay_note = self.shelf_queue.get()
             self.shelf_queue = None
             if self.open_folder not in self.shelf:
                 self.open_folder = None
-            self.cursor = self.page = 0
+            self.cursor = self.preferred()
+            self.page = self.cursor // self.limit
             return True
         if self.player is not None and self.player.poll() is not None:
             self.overlay_note = (
@@ -44,7 +67,7 @@ class Shelf:
             )
             self.player = None
             return True
-        return False
+        return changed
 
     def shelf_view(self):
         tr = self.lang == "tr"
@@ -60,11 +83,21 @@ class Shelf:
             else "Select a folder  •  Enter to view episodes"
         )
         if self.open_folder:
-            title += "   /   " + clean(self.open_folder.name)
-            tip = "Enter  ▶  mpv    •    " + (
-                ("Anime4K   F2 aç / F3 kapat" if tr else "Anime4K   F2 on / F3 off")
-                if self.enhance
-                else ("Sistem profili" if tr else "System profile")
+            videos = self.shelf[self.open_folder]
+            _, count = self.watch.summary(videos)
+            title = f"✓ {count}/{len(videos)}   /   " + clean(self.open_folder.name)
+            state = self.watch.get(videos[self.cursor])
+            if state.pos:
+                tip = ("Devam et" if tr else "Resume") + "   " + clock(state.pos)
+            elif state.done:
+                tip = "Tekrar izle" if tr else "Replay"
+            else:
+                tip = "Oynat" if tr else "Play"
+            tip += (
+                "   •   "
+                + ("Otomatik geçiş" if tr else "Autoplay")
+                + "   •   "
+                + ("Anime4K  F2 / F3" if self.enhance else "mpv")
             )
         lines = []
         height = self.win.getmaxyx()[0]
@@ -79,9 +112,35 @@ class Shelf:
                     right = size(path.stat().st_size)
                 except OSError:
                     right = "?"
-                marker = "▶"
+                progress = self.watch.get(path)
+                marker = "✓" if progress.done else "▶" if progress.pos else "·"
+                if progress.pos:
+                    right = clock(progress.pos) + (
+                        " / " + clock(progress.duration) if progress.duration else ""
+                    )
+                elif progress.done:
+                    right = "İzlendi" if tr else "Watched"
             else:
-                right = f"{len(self.shelf[path])} video"
+                videos = self.shelf[path]
+                index, count = self.watch.summary(videos)
+                progress = self.watch.get(videos[index])
+                right = f"✓ {count}/{len(videos)}"
+                if count == len(videos) and not progress.pos:
+                    right = ("Bitti   " if tr else "Done   ") + right
+                elif progress.order or count:
+                    episode = episode_number(videos[index].name)
+                    label = f"{index + 1}. video" if tr else f"Video {index + 1}"
+                    if episode:
+                        season, num = episode
+                        label = (f"S{season} " if season else "") + (
+                            f"Bölüm {num}" if tr else f"Ep {num}"
+                        )
+                    right = (
+                        label
+                        + ("  " + clock(progress.pos) if progress.pos else "")
+                        + "   "
+                        + right
+                    )
                 marker = "▸"
             lines.append(
                 (
@@ -90,7 +149,7 @@ class Shelf:
                         right,
                         width,
                     ),
-                    False,
+                    bool(self.open_folder and progress.done),
                 )
             )
         if not lines:
@@ -143,13 +202,20 @@ class Shelf:
                 path = self.shelf_items[self.cursor]
                 if not self.open_folder:
                     self.open_folder = path
-                    self.cursor = self.page = 0
+                    self.cursor = self.preferred()
+                    self.page = self.cursor // self.limit
                 else:
                     try:
                         if self.player and self.player.poll() is None:
                             self.overlay_note = "mpv açık. Önce mevcut videoyu kapat."
                             return
-                        self.player = play(path, self.enhance)
-                        self.overlay_note = "▶  " + clean(path.name)
+                        self.player = play(
+                            path,
+                            self.enhance,
+                            following=self.shelf_items[self.cursor + 1 :],
+                            watch=self.watch,
+                        )
+                        self.playing_path = path
+                        self.overlay_note = ""
                     except ERRORS as exc:
                         self.overlay_note = error(exc)

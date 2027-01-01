@@ -96,6 +96,12 @@ class Desk(Shelf):
                     ),
                 )
             if self.open_folder:
+                if self.shelf_items:
+                    progress = self.watch.get(self.shelf_items[self.cursor])
+                    if progress.pos:
+                        first[0] = enter(L("Devam et", "Resume"))
+                    elif progress.done:
+                        first[0] = enter(L("Tekrar izle", "Replay"))
                 first.insert(1, ("V", L("Profil", "Profile"), "v"))
             return [
                 first,
@@ -185,6 +191,7 @@ class Desk(Shelf):
                     "↑ ↓  Seç    ← →  Sayfa    Esc  Temizle / geri    F10  Çık",
                     "F3  Yeniler    F4  1080p+ etiketi    F5  Şimdi yenile",
                     "F6  Kitaplık    F7  Dil    F8  ★ ekle/kaldır    F9  Favoriler",
+                    "Kitaplık   ✓ İzlendi    ▶ Devam et    Enter  Oynat",
                     "F2  Kaynak değiştir    Boşluk  Bölüm işaretle    A  Açık klasör",
                     "Enter  Hedef seç → Bilgisayar / USB → Enter ile onayla",
                     "F11 veya Ctrl+D  Kuyruk    Boşluk  Duraklat / yeniden dene",
@@ -200,6 +207,7 @@ class Desk(Shelf):
                     "↑ ↓ Select   ← → Page   Esc Clear / back   F10 Exit",
                     "F3 New   F4 1080p+ label   F5 Refresh   F6 Library",
                     "F7 Language   F8 Toggle star   F9 Favorites   F2 Sources",
+                    "Library   ✓ Watched    ▶ Resume    Enter Play",
                     "Space Mark   A Current folder   Enter Destination → Confirm",
                     "F11 / Ctrl+D Queue   Space Pause / retry   P Pause all   R Resume",
                     "Enter Inspect completed file   Ctrl+U Clear input",

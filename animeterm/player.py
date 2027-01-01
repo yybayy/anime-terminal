@@ -85,19 +85,39 @@ def profile_args(root=None):
     ]
 
 
-def play(path, enhance=True):
+def play(path, enhance=True, *, following=(), watch=None):
     exe = shutil.which("mpv")
     if not exe:
         raise ValueError("mpv bulunamadı. mpv kurup PATH'e ekle.")
     if path.is_symlink() or not path.is_file() or path.suffix.lower() not in EXT:
         raise ValueError("Video bulunamadı. USB bağlantısını kontrol et.")
     args = profile_args() if enhance else []
-    return subprocess.Popen(
-        [exe, "--no-terminal", "--no-ytdl", *args, "--", str(path.absolute())],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    env = None
+    manifest = None
+    if watch:
+        paths = [path] + [
+            p
+            for p in following
+            if p.parent == path.parent
+            and p.suffix.lower() in EXT
+            and not p.is_symlink()
+            and p.is_file()
+        ]
+        opts, manifest = watch.prepare(paths)
+        args.extend(opts)
+        env = dict(os.environ, ANIME_TERMINAL_SESSION=str(manifest.absolute()))
+    try:
+        return subprocess.Popen(
+            [exe, "--no-terminal", "--no-ytdl", *args, "--", str(path.absolute())],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+        )
+    except OSError:
+        if manifest:
+            manifest.unlink(missing_ok=True)
+        raise
 
 
 def order(p):

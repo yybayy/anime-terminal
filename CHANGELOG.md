@@ -1,6 +1,12 @@
 # Changes
 
-## Unreleased · 1.3 development
+## Unreleased · 1.4 development
+
+- Show watched checkmarks, folder counts and resume times in the library.
+- Reopen at the last position and play the next video in the same folder.
+- Test early exit, skipping, restart and autoplay using synthetic local videos.
+
+## 1.3 development
 
 - Search TR and EN together, including additional Yandex and archive results.
 - Browse local folders with F6 and play videos with mpv. Toggle Anime4K during playback.

@@ -25,6 +25,10 @@ Use an 80×24 terminal or expand to 135×36 for details and available cover prev
 
 Press **F6** or **Ctrl+L** for the library. It scans the download directory, completed destinations and the Anime directory on mounted USB drives. Videos at the USB root and one folder below are included. Use **F5** to rescan, **Enter** to open folders and play episodes, and **Esc** to return.
 
+**Continue watching** — The library selects your most recent folder and episode. Press **Enter** to resume at the displayed time. **✓** means watched to the end and **▶** marks a partial viewing. Skipping an episode does not mark it complete. Playback continues through the remaining videos in the same folder in natural filename order, then stops.
+
+Position is saved every two seconds during playback and on normal exit. Only videos started from the library are tracked. History stays on this computer and is keyed by file path. Moving files or changing a USB mount path can break the match. To clear progress, close mpv and the app, then remove `watch-v1.jsonl` from the local state directory.
+
 Install mpv on PATH for playback. **V** switches between system defaults and the app profile. The latter uses six [Anime4K v4.0](https://github.com/bloc97/Anime4K) shaders, debanding, stereo audio and Turkish-first subtitles. In mpv, press **F2** to enable the chain and **F3** to disable it. Upscaling affects playback only. Linux uses VAAPI and other platforms use automatic hardware decoding. Shader licenses are included in each source file. Existing mpv and Haruna settings are untouched. User extensions such as uosc are not bundled.
 
 ## Install from main

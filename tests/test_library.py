@@ -121,7 +121,12 @@ class Local(unittest.TestCase):
         for _ in range(2):
             draw(b, *b.overlay_view())
             b.handle("\n")
-        play.assert_called_once_with(self.folder / "ep2.mp4", True)
+        play.assert_called_once_with(
+            self.folder / "ep2.mp4",
+            True,
+            following=[self.folder / "ep10.mkv"],
+            watch=b.watch,
+        )
         b.handle("\x1b")
         b.handle("\x1b")
         self.assertEqual(b.buf, "One Piece")

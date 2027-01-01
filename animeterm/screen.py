@@ -157,6 +157,14 @@ def draw(self, title, lines, unused, prompt):
         )
     else:
         label = loc("Seçenekler", "Options") if not layer else " "
+        if layer == "library":
+            label = columns(
+                loc("Bölüm", "Episode")
+                if self.open_folder
+                else loc("Klasör", "Folder"),
+                loc("İzleme durumu", "Progress"),
+                edge - 7,
+            )
     put(5, 4, label, 8, True)
     put(6, 2, "─" * (edge - 3), 5)
     for i, (text, marked) in enumerate(lines[start : start + self.limit]):
