@@ -95,6 +95,34 @@ LANGS = {
     },
 }
 LANG_FILE = Path.home() / ".cache" / "adonis-anime" / "lang.txt"
+META_TR = {
+    "Dil ve kalite değişebilir": {"en": "Language & quality may vary", "es": "Idioma y calidad variables", "ru": "Язык и качество могут отличаться", "zh": "语言和画质可能不同"},
+    "Tamamlandı": {"en": "Completed", "es": "Completado", "ru": "Завершено", "zh": "已完结"},
+    "Devam Ediyor": {"en": "Ongoing", "es": "En emisión", "ru": "Онгоинг", "zh": "连载中"},
+    "Belirsiz": {"en": "Unknown", "es": "Desconocido", "ru": "Неизвестно", "zh": "未知"},
+    "Klasör seç": {"en": "Select folder", "es": "Elegir carpeta", "ru": "Выбрать папку", "zh": "选择文件夹"},
+    "Aksiyon": {"en": "Action", "es": "Acción", "ru": "Экшен", "zh": "动作"},
+    "Macera": {"en": "Adventure", "es": "Aventura", "ru": "Приключения", "zh": "冒险"},
+    "Komedi": {"en": "Comedy", "es": "Comedia", "ru": "Комедия", "zh": "喜剧"},
+    "Drama": {"en": "Drama", "es": "Drama", "ru": "Драма", "zh": "剧情"},
+    "Dram": {"en": "Drama", "es": "Drama", "ru": "Драма", "zh": "剧情"},
+    "Fantastik": {"en": "Fantasy", "es": "Fantasía", "ru": "Фэнтези", "zh": "奇幻"},
+    "Bilim Kurgu": {"en": "Sci-Fi", "es": "Ciencia ficción", "ru": "Фантастика", "zh": "科幻"},
+    "Psikolojik": {"en": "Psychological", "es": "Psicológico", "ru": "Психология", "zh": "心理"},
+    "Romantizm": {"en": "Romance", "es": "Romance", "ru": "Романтика", "zh": "恋爱"},
+    "Gizem": {"en": "Mystery", "es": "Misterio", "ru": "Детектив", "zh": "悬疑"},
+    "Korku": {"en": "Horror", "es": "Terror", "ru": "Ужасы", "zh": "恐怖"},
+    "Doğaüstü": {"en": "Supernatural", "es": "Sobrenatural", "ru": "Сверхъестественное", "zh": "超自然"},
+    "Okul": {"en": "School", "es": "Escolar", "ru": "Школа", "zh": "校园"},
+    "Spor": {"en": "Sports", "es": "Deportes", "ru": "Спорт", "zh": "运动"},
+    "Tarihi": {"en": "Historical", "es": "Histórico", "ru": "Исторический", "zh": "历史"},
+    "Askeri": {"en": "Military", "es": "Militar", "ru": "Военный", "zh": "军事"},
+    "Gerilim": {"en": "Thriller", "es": "Suspenso", "ru": "Триллер", "zh": "惊悚"},
+    "Müzik": {"en": "Music", "es": "Música", "ru": "Музыка", "zh": "音乐"},
+    "Seinen": {"en": "Seinen", "es": "Seinen", "ru": "Сэйнэн", "zh": "青年"},
+    "Shounen": {"en": "Shounen", "es": "Shounen", "ru": "Сёнэн", "zh": "少年"},
+}
+EP_WORD = {"tr": "Bölüm", "en": "Ep", "es": "Ep", "ru": "сер.", "zh": "集"}
 YANDEX = "https://cloud-api.yandex.net/v1/disk/public/resources"
 HTTP = requests.Session()
 HTTP.headers.update({"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AnimeTerminal/1.0",
@@ -1169,6 +1197,13 @@ class Browser:
     def t(self, key):
         return LANGS.get(self.lang, LANGS["tr"]).get(key, LANGS["tr"].get(key, key))
 
+    def tr_meta(self, text):
+        if not text or self.lang == "tr":
+            return text
+        if text in META_TR and self.lang in META_TR[text]:
+            return META_TR[text][self.lang]
+        return text.replace("Bölüm", EP_WORD.get(self.lang, "Ep"))
+
     def pick_language(self):
         if not self.win:
             return
@@ -1363,14 +1398,15 @@ class Browser:
             on = idx == self.cursor and idx in self.choices and prompt
             if idx in self.choices:
                 self.hits.append((y, 2, right, ("row", idx)))
+            ep_txt = self.tr_meta(s)
             if on:
-                fill(y, 2, right-2, " " + s, 4, True)
+                fill(y, 2, right-2, " " + ep_txt, 4, True)
             else:
-                fill(y, 2, right-2, " " + s, 2 if special else 7 if j%2==0 else 20, special)
+                fill(y, 2, right-2, " " + ep_txt, 2 if special else 7 if j%2==0 else 20, special)
                 if idx in self.choices and not special and (catalog or episodes):
-                    meta = s.rsplit("  ", 1)[-1].strip()
+                    meta = ep_txt.rsplit("  ", 1)[-1].strip()
                     if meta:
-                        put(y, max(3, 3+cellwidth(s)-cellwidth(meta)), meta, 18 if "1080" in meta else 9 if catalog else 1)
+                        put(y, max(3, 3+cellwidth(ep_txt)-cellwidth(meta)), meta, 18 if "1080" in meta else 9 if catalog else 1)
         # Right Details box
         if side:
             self.panel(put, fill, box, h, w, focused, catalog, prompt)
@@ -1429,19 +1465,19 @@ class Browser:
         top += 1
         if provider(anime) == "depo":
             kv(self.t("source_col"), "Anime Deposu", 16)
-            kv(self.t("quality_col"), self.quality_label(anime), 18)
+            kv(self.t("quality_col"), self.tr_meta(self.quality_label(anime)), 18)
         else:
             kv(self.t("score"), anime.score or "—", 16)
             kv(self.t("type"), anime.kind or "—")
-            kv(self.t("episodes"), anime.count or "—")
-            kv(self.t("quality_col"), self.quality_label(anime), 18)
+            kv(self.t("episodes"), self.tr_meta(anime.count or "—"))
+            kv(self.t("quality_col"), self.tr_meta(self.quality_label(anime)), 18)
             kv(self.t("source_col"), SITES[provider(anime)])
             if catalog and anime.state:
-                kv(self.t("state"), anime.state, 18)
+                kv(self.t("state"), self.tr_meta(anime.state), 18)
         if catalog and anime.genres:
             top += 1
             for genre in anime.genres.split(" · ")[:5]:
-                line("▸ " + genre, 15)
+                line("▸ " + self.tr_meta(genre), 15)
         elif not catalog:
             if self.source:
                 top += 1
