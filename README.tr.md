@@ -7,7 +7,7 @@
 Türkçe altyazılı animeleri terminalden aramak, kalite ve dosya boyutlarını görmek, bilgisayara veya doğrudan USB belleğe indirmek için geliştirilmiş etkileşimli bir komut satırı aracı (TUI).
 
 <p align="center">
-  <img src="assets/screenshot.jpg" alt="anime-terminal ekran görüntüsü" width="850" />
+  <img src="assets/screenshot.png" alt="anime-terminal ekran görüntüsü" width="850" />
 </p>
 
 ## Özellikler
