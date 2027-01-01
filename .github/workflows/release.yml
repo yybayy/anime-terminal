@@ -24,7 +24,7 @@ jobs:
       - name: Build anime.exe
         run: |
           Copy-Item anime anime.py
-          pyinstaller --collect-data animeterm --onefile --console --name anime anime.py
+          pyinstaller --collect-data animeterm --collect-submodules animeterm --onefile --console --name anime anime.py
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -45,7 +45,7 @@ jobs:
       - name: Build anime-linux
         run: |
           cp anime anime.py
-          pyinstaller --collect-data animeterm --onefile --console --name anime-linux anime.py
+          pyinstaller --collect-data animeterm --collect-submodules animeterm --onefile --console --name anime-linux anime.py
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

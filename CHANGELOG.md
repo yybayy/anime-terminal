@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased · 1.4 development
+## 1.4.0
 
 ### Catalog Expansion
 - Added **TürkAnime Arşivi** provider (`animeterm/turkanime.py`, `animeterm/providers/turkanime.py`): indexes 6,100+ Turkish-subtitled anime with Mail.ru (direct MP4 up to 1080p with HTTP 206 Range), Google Drive, and Yandex Disk mirrors.

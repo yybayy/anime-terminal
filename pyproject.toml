@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "anime-terminal"
-version = "1.4.0.dev0"
+version = "1.4.0"
 description = "Interactive terminal app for searching, downloading, organizing and watching anime with mpv and Anime4K."
 readme = "README.md"
 requires-python = ">=3.10"
