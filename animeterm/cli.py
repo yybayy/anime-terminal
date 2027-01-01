@@ -13,7 +13,7 @@ from .app import Browser
 from .catalog import unified_catalog
 from .core import ERRORS, SITES, default_dir, error, migrate_legacy_cache, provider
 from .media import inspect_file
-from .subtitles import attach_folder_subs
+from .subtitles import attach_folder_subs, fetch_online_tr_subs
 
 
 def run():
@@ -44,6 +44,11 @@ def run():
         help="Klasördeki harici altyazıları bölüm adlarıyla eşleştir",
     )
     parser.add_argument(
+        "--fetch-subs",
+        type=str,
+        help="animekalesi arşivinden Türkçe altyazı indir ve eşleştir",
+    )
+    parser.add_argument(
         "--update", action="store_true", help="Temiz Git kopyasını güncelle veya sürüm kontrol et"
     )
     args = parser.parse_args()
@@ -67,6 +72,14 @@ def run():
         for video, dest in attached:
             print(f"{video.name}  ←  {dest.name}")
         print(f"{len(attached)} altyazı eşleştirildi.", file=sys.stderr)
+        return
+    if args.fetch_subs:
+        target_dir = (args.klasor or Path(".")).expanduser().absolute()
+        downloaded, attached = fetch_online_tr_subs(args.fetch_subs, target_dir)
+        print(
+            f"{len(downloaded)} indirildi, {len(attached)} bölümle eşleştirildi.",
+            file=sys.stderr,
+        )
         return
     configured_dir = Path(cfg["download_dir"]) if cfg.get("download_dir") else None
     root = (args.klasor or configured_dir or default_dir()).expanduser().absolute()

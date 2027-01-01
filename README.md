@@ -12,8 +12,8 @@ An interactive, cross-platform terminal app (Linux & Windows) for searching, dow
 
 ## Highlights
 
-- **Unified TR + EN catalog:** Aggregates Adonis Fansub, Anime Deposu, Anime İndir, Internet Archive, and Cinnet Fansub (Google Drive, Yandex Disk, MediaFire).
-- **Live search & fuzzy matching:** Prefix/typo tolerance, `Tab` completion, release grouping, quality/audio hints, `1080p+` filter, favorites, new-item tracking, disk cache, and source-outage fallback.
+- **Unified TR + EN + DUB catalog:** Aggregates Adonis Fansub, **TürkAnime Arşivi** (6,100+ Turkish-subtitled series with Mail.ru up to 1080p, Google Drive, and Yandex Disk mirrors), Anime Deposu, Anime İndir, Internet Archive (TR Sub/Dub, EN Sub, EN Dub, Dual Audio & curated 1080p/4K collections), and Cinnet Fansub.
+- **Live search & fuzzy matching:** Prefix/typo tolerance, `Tab` completion, release grouping, quality/audio hints, `1080p+` filter, on-demand live Archive.org search (`Ctrl+F`), favorites, new-item tracking, disk cache, and source-outage fallback.
 - **Modern rounded-box TUI:** Responsive `curses` layout with persistent 2-row shortcut bar, half-block (`▀`) Unicode cover previews, mouse & keyboard support, and **5 complete UI languages** (`TR`, `EN`, `ES`, `RU`, `ZH`).
 - **Reliable downloads & USB support:** Single/range/batch/folder downloads, persistent SQLite queue, configurable parallel workers (1–3) with exponential auto-retry, `.part` resume, FAT32 4 GiB & free-space checks, automatic USB detection & unplug protection.
 - **Media Library & Anime4K playback:** Scans local and USB folders, plays with `mpv`, bundles 6 Anime4K v4.0 shaders with selectable presets (`Off` / `Light` / `Balanced CNN_M` / `High`) and configurable `hwdec` (`auto-safe` / `vaapi` / `nvdec`), persistent watch history with move-resilient fallback, compaction, and autoplay next episode.
@@ -52,6 +52,7 @@ anime --hd               # filter 1080p+ labels
 anime --liste "91 days"  # print matches and exit
 anime --inspect file.mkv # inspect streams & TV compatibility
 anime --attach-subs DIR  # match external TR subtitles to episodes
+anime --fetch-subs NAME  # fetch TR subtitles from animekalesi archive
 anime --update           # update clean git checkout or check latest release
 ```
 
@@ -60,7 +61,8 @@ anime --update           # update clean git checkout or check latest release
 | Area | Key | Action |
 | --- | --- | --- |
 | **Catalog** | `Tab` / `Enter` | Complete / open or drill into versions |
-| | `F2` | Cycle subtitle filter (`TR+EN` → `TR` → `EN`) |
+| | `F2` | Cycle subtitle/dub filter (`TR+EN` → `TR` → `EN` → `DUB`) |
+| | `Ctrl+F` | Live Archive.org search for current query |
 | | `Ctrl+S` / `F12` | Cycle sort (`Default` → `Score` → `4K/1080p` → `New`) |
 | | `F3` / `F4` / `F5` | New updates / `1080p+` filter / Force refresh |
 | | `F8` / `F9` | Toggle favorite ★ / Favorites view |

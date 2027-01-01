@@ -43,7 +43,7 @@ def get_provider(key: str) -> Optional[Provider]:
 
 
 def _load_builtins():
-    from . import adonis, archive, cinnet, depot, yandex  # noqa: F401
+    from . import adonis, archive, cinnet, depot, turkanime, yandex  # noqa: F401
 
 
 _load_builtins()

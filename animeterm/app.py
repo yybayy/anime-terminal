@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from . import config as cfg_mod
-from .archive import EXTRA, video_tag
+from .archive import EXTRA, live_archive_search, video_tag
 from .catalog import catalog_changes, fetch_view, quality_worker
 from .core import (
     BOOKMARKS,
@@ -34,7 +34,7 @@ from .language import LANG_FILE, LANG_ORDER, LANGS, tr_meta, tr_text
 from .media import episode_info
 from .storage import check_space, current_drive, free_bytes, scan_usb
 
-SUB_FILTERS = ("all", "tr", "en")
+SUB_FILTERS = ("all", "tr", "en", "dub")
 SORT_MODES = ("default", "score", "hd", "new")
 
 
@@ -110,6 +110,8 @@ class Browser(Desk):
         self.quality_queue = queue.Queue()
         self.inflight = set()
         self.quality_after = 0
+        self.live_queue = queue.Queue()
+        self.live_busy = False
         self.last_search = ""
         self.limit = 15
         self.trail = []
@@ -185,6 +187,23 @@ class Browser(Desk):
     def quality_tick(self):
         now = time.monotonic()
         changed = False
+        while not self.live_queue.empty():
+            new_rows, err_msg = self.live_queue.get()
+            self.live_busy = False
+            if new_rows:
+                known = {a.url for a in self.rows}
+                added = [a for a in new_rows if a.url not in known]
+                if added:
+                    self.rows = sorted(
+                        self.rows + added,
+                        key=lambda a: (norm(a.title), a.sub != "TR"),
+                    )
+                    self.note = self.t("live_found", count=len(added))
+                else:
+                    self.note = self.t("live_none")
+            else:
+                self.note = err_msg or self.t("live_none")
+            changed = True
         while not self.quality_queue.empty():
             url, value = self.quality_queue.get()
             self.inflight.discard(url)
@@ -406,9 +425,11 @@ class Browser(Desk):
     def raw_matches(self):
         pool = self.rows
         if self.sub_filter == "tr":
-            pool = [a for a in pool if a.sub == "TR"]
+            pool = [a for a in pool if a.sub in ("TR", "TR DUB")]
         elif self.sub_filter == "en":
-            pool = [a for a in pool if a.sub == "EN"]
+            pool = [a for a in pool if a.sub in ("EN", "DUAL")]
+        elif self.sub_filter == "dub":
+            pool = [a for a in pool if a.sub in ("EN DUB", "DUAL", "TR DUB")]
         if self.only_stars:
             pool = [a for a in pool if a.url in self.stars]
         if self.hd_only:
@@ -618,6 +639,7 @@ class Browser(Desk):
                     "ia": self.t("archive"),
                     "cinnet": "Cinnet",
                     "yandex": "Yandex",
+                    "turkanime": "TAnime",
                 }[provider(a)]
                 quality = self.tr_meta(self.quality_label(a))
                 label = f"{a.sub} {self.t('sub_suffix')}"
@@ -982,12 +1004,32 @@ class Browser(Desk):
             return self.overlay_key(k)
         if self.mode == "catalog" and k in (
             curses.KEY_F2,
+            "\x06",
             "\x13",
             curses.KEY_F12,
             curses.KEY_F4,
             curses.KEY_F8,
             curses.KEY_F9,
         ):
+            if k == "\x06":
+                q = self.buf.strip()
+                if len(q) < 2:
+                    self.note = self.t("live_need_query")
+                    return
+                if not self.live_busy:
+                    self.live_busy = True
+                    self.note = self.t("live_searching")
+
+                    def _run_live(term, out_q):
+                        try:
+                            out_q.put((live_archive_search(term), ""))
+                        except ERRORS as exc:
+                            out_q.put(([], str(exc)[:80]))
+
+                    threading.Thread(
+                        target=_run_live, args=(q, self.live_queue), daemon=True
+                    ).start()
+                return
             if k == curses.KEY_F2:
                 idx = SUB_FILTERS.index(self.sub_filter)
                 self.sub_filter = SUB_FILTERS[(idx + 1) % len(SUB_FILTERS)]
@@ -995,9 +1037,12 @@ class Browser(Desk):
                 self.cursor = -1
                 self.page = 0
                 self.note = self.t(
-                    {"all": "subs_all", "tr": "subs_tr", "en": "subs_en"}[
-                        self.sub_filter
-                    ]
+                    {
+                        "all": "subs_all",
+                        "tr": "subs_tr",
+                        "en": "subs_en",
+                        "dub": "subs_dub",
+                    }[self.sub_filter]
                 )
                 return
             if k in ("\x13", curses.KEY_F12):

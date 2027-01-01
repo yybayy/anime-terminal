@@ -86,6 +86,29 @@ def depo_catalog():
             match = re.fullmatch(DEPO_PATTERN, cells[1])
             if match:
                 entries.setdefault(match[1], clean(cells[0]))
+    # Also include verified live seasonal Drive folders (e.g. Katekyo Hitman Reborn!)
+    season_part = titles.partition("## Sezonlara")[2]
+    cur_title = ""
+    dead_season_ids = {
+        "1rd30WpiMHZa7Y01-dXvEwLu4BTUjjTwu",
+        "1CCZMC2wuASdKb7xo-T9YOe6YUyohuWlc",
+        "1_CNk7sV5I2Xxd51fruP_3rTN1nrc_W_m",
+        "1GfhnLlX8mXSXppfOzLqyd5o9my82ifoj",
+        "1uqRk9NBLym01dWoW1KT_Lw9F38lF-iTb",
+    }
+    season_idx = 0
+    for row in season_part.splitlines():
+        srow = row.strip()
+        if srow.startswith("|") and "---" not in srow and "http" not in srow:
+            cells = [c.strip() for c in srow.strip("|").split("|")]
+            if len(cells) == 1 and cells[0]:
+                cur_title = clean(cells[0])
+                season_idx = 0
+        elif srow.startswith("|") and "drive.google.com" in srow and cur_title:
+            m = re.search(DEPO_PATTERN, srow)
+            if m and m.group(1) not in dead_season_ids:
+                season_idx += 1
+                entries.setdefault(m.group(1), f"{cur_title} (Klasör {season_idx})")
     if failures == len(roots) and not entries:
         raise ValueError("Anime Deposu arşivi açılamadı. F5 ile tekrar dene.")
     checked = hashlib.sha256(index.encode()).hexdigest() == CHECKED_INDEX

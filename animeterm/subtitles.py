@@ -1,11 +1,17 @@
 """External Turkish subtitle matcher and safe attacher for mpv & TV playback."""
 
+import json
 import re
 import shutil
+import time
 from pathlib import Path
 
-from .core import EXT
+from .core import CACHE_DIR, EXT, get, norm, save_json
 from .media import SUBS, episode_number, matching_subs
+
+ANIMEKALESI_API = "https://api.github.com/repos/ewgsta/animekalesi/contents/altyazilar"
+ANIMEKALESI_CACHE = CACHE_DIR / "animekalesi-v1.json"
+ANIMEKALESI_TTL = 24 * 3600
 
 
 def discover_external_subs(folder):
@@ -92,3 +98,86 @@ def attach_folder_subs(video_folder, search_folder=None, lang_tag="tr"):
         except ValueError:
             continue
     return attached
+
+
+def _animekalesi_index(force=False):
+    cached = []
+    try:
+        if ANIMEKALESI_CACHE.is_file():
+            cached = json.loads(ANIMEKALESI_CACHE.read_text(encoding="utf-8"))
+            if (
+                not force
+                and cached
+                and time.time() - ANIMEKALESI_CACHE.stat().st_mtime < ANIMEKALESI_TTL
+            ):
+                return cached
+    except (OSError, ValueError, TypeError):
+        cached = []
+    data = get(
+        ANIMEKALESI_API, headers={"Accept": "application/vnd.github+json"}
+    ).json()
+    entries = [
+        {"name": item["name"], "url": item["url"]}
+        for item in data
+        if isinstance(item, dict) and item.get("type") == "dir" and item.get("name")
+    ]
+    if entries:
+        try:
+            save_json(ANIMEKALESI_CACHE, entries)
+        except OSError:
+            pass
+    return entries or cached
+
+
+def search_online_tr_subs(query, force=False):
+    """Find best matching anime subtitle directory in ewgsta/animekalesi."""
+    key = norm(query)
+    if not key:
+        return None
+    entries = _animekalesi_index(force)
+    exact = next((e for e in entries if norm(e["name"]) == key), None)
+    if exact:
+        return exact
+    partial = [e for e in entries if key in norm(e["name"]) or norm(e["name"]) in key]
+    if partial:
+        partial.sort(key=lambda e: abs(len(norm(e["name"])) - len(key)))
+        return partial[0]
+    from difflib import SequenceMatcher
+
+    scored = [
+        (SequenceMatcher(None, key, norm(e["name"])).ratio(), e) for e in entries
+    ]
+    scored.sort(key=lambda kv: -kv[0])
+    if scored and scored[0][0] >= 0.65:
+        return scored[0][1]
+    return None
+
+
+def fetch_online_tr_subs(query, dest_folder, lang_tag="tr"):
+    """Download Turkish subtitle files for ``query`` into ``dest_folder`` and match episodes."""
+    match = search_online_tr_subs(query)
+    if not match:
+        return [], []
+    dest_dir = Path(dest_folder).expanduser().absolute()
+    if dest_dir.is_symlink():
+        raise ValueError("Sembolik bağlantıya yazılamaz.")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    files = get(
+        match["url"], headers={"Accept": "application/vnd.github+json"}
+    ).json()
+    downloaded = []
+    for item in files:
+        if not isinstance(item, dict) or item.get("type") != "file":
+            continue
+        name = item.get("name", "")
+        dl_url = item.get("download_url", "")
+        if not dl_url or Path(name).suffix.lower() not in SUBS:
+            continue
+        target = dest_dir / name
+        if target.exists() or target.is_symlink():
+            continue
+        content = get(dl_url).content
+        target.write_bytes(content)
+        downloaded.append(target)
+    attached = attach_folder_subs(dest_dir, lang_tag=lang_tag)
+    return downloaded, attached

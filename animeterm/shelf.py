@@ -6,7 +6,7 @@ import threading
 from .core import ERRORS, clean, columns, error, size
 from .media import episode_number, inspect_file
 from .player import library, play
-from .subtitles import attach_folder_subs
+from .subtitles import attach_folder_subs, fetch_online_tr_subs
 from .watch import Watch, clock
 
 
@@ -243,11 +243,19 @@ class Shelf:
                 )
                 try:
                     attached = attach_folder_subs(folder, lang_tag="tr")
-                    self.overlay_note = (
-                        self.t("subs_attached", count=len(attached))
-                        if attached
-                        else self.t("subs_none")
-                    )
+                    if attached:
+                        self.overlay_note = self.t(
+                            "subs_attached", count=len(attached)
+                        )
+                    else:
+                        dl, online_att = fetch_online_tr_subs(
+                            folder.name, folder, lang_tag="tr"
+                        )
+                        self.overlay_note = (
+                            self.t("subs_fetched", dl=len(dl), att=len(online_att))
+                            if dl or online_att
+                            else self.t("subs_none")
+                        )
                 except ERRORS as exc:
                     self.overlay_note = error(exc)
             elif k in ("\n", "\r", c.KEY_ENTER):

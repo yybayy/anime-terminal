@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from animeterm import anilist, config, core, jobs, language, player, providers, screen, subtitles, updates, watch
+from animeterm import anilist, archive, config, core, jobs, language, player, providers, screen, subtitles, transfer, turkanime, updates, watch
 from animeterm.app import Browser
 from animeterm.core import IA, Anime, Video
 from animeterm.discovery import image_to_halfblocks
@@ -119,11 +119,12 @@ class Phase1Tests(unittest.TestCase):
 
     def test_provider_registry(self):
         keys = {p.key for p in providers.REGISTRY}
-        self.assertTrue({"adonis", "depo", "yandex", "ia", "cinnet"}.issubset(keys))
+        self.assertTrue({"adonis", "depo", "yandex", "ia", "cinnet", "turkanime"}.issubset(keys))
         self.assertEqual(providers.provider_for("https://adonisfansub.com/foo").key, "adonis")
         self.assertEqual(providers.provider_for("https://drive.google.com/drive/folders/abc").key, "depo")
         self.assertEqual(providers.provider_for("https://yadi.sk/d/abc").key, "yandex")
         self.assertEqual(providers.provider_for(IA + "abc").key, "ia")
+        self.assertEqual(providers.provider_for(core.TURKANIME + "naruto.js").key, "turkanime")
 
 
 class Phase2Tests(unittest.TestCase):
@@ -152,21 +153,26 @@ class Phase2Tests(unittest.TestCase):
             Anime("Alpha", "", "", "", "https://adonisfansub.com/a", score="7.2", sub="TR"),
             Anime("Beta", "", "", "", IA + "b", score="9.1", sub="EN"),
             Anime("Gamma", "", "", "", "https://adonisfansub.com/g", score="8.5", sub="TR"),
+            Anime("Delta", "", "", "", IA + "d", score="8.0", sub="EN DUB"),
+            Anime("Epsilon", "", "", "", IA + "e", score="8.8", sub="DUAL"),
         ]
-        # F2 cycles all -> tr -> en -> all
+        # F2 cycles all -> tr -> en -> dub -> all
         b.handle(curses.KEY_F2)
         self.assertEqual(b.sub_filter, "tr")
         self.assertEqual(len(b.raw_matches()), 2)
         b.handle(curses.KEY_F2)
         self.assertEqual(b.sub_filter, "en")
-        self.assertEqual([a.title for a in b.raw_matches()], ["Beta"])
+        self.assertEqual({a.title for a in b.raw_matches()}, {"Beta", "Epsilon"})
+        b.handle(curses.KEY_F2)
+        self.assertEqual(b.sub_filter, "dub")
+        self.assertEqual({a.title for a in b.raw_matches()}, {"Delta", "Epsilon"})
         b.handle(curses.KEY_F2)
         self.assertEqual(b.sub_filter, "all")
 
         # Ctrl+S cycles default -> score -> hd -> new
         b.handle("\x13")
         self.assertEqual(b.sort_mode, "score")
-        self.assertEqual([a.title for a in b.raw_matches()], ["Beta", "Gamma", "Alpha"])
+        self.assertEqual([a.title for a in b.raw_matches()], ["Beta", "Epsilon", "Gamma", "Delta", "Alpha"])
         b.handle(curses.KEY_F12)
         self.assertEqual(b.sort_mode, "hd")
 
@@ -330,3 +336,89 @@ class Phase3Tests(unittest.TestCase):
             info = updates.latest_release()
         self.assertEqual(info["tag"], "v1.4.0")
         self.assertEqual(info["assets"][0]["name"], "anime.exe")
+
+
+class ExpansionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_turkanime_parse_sources_and_episodes(self):
+        idx_js = '"use strict";\nwindow.INDEX = /*INDEX_START*/[["frieren","Sousou no Frieren",28,99],["naruto","Naruto",220,500]]/*INDEX_END*/;'
+        rows = turkanime.parse_index(idx_js)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0].sub, "TR")
+        self.assertEqual(rows[0].count, "28 Bölüm")
+
+        ep_js = 'window.__TKA__=window.__TKA__||{};window.__TKA__["frieren"]=' + json.dumps([
+            {"no": 1, "links": [
+                {"player": "MAIL", "fansub": "AniSekai", "url": "https://my.mail.ru/video/embed/111"},
+                {"player": "GDRIVE", "fansub": "Puzzle", "url": "https://drive.google.com/file/d/ABC123/preview"},
+            ]},
+            {"no": 2, "links": [
+                {"player": "MAIL", "fansub": "AniSekai", "url": "https://my.mail.ru/video/embed/222"},
+            ]},
+        ])
+        mock_get = Mock()
+        mock_get.content = ep_js.encode("utf-8")
+        with patch.object(turkanime, "get", return_value=mock_get):
+            srcs = turkanime.turkanime_sources(rows[0])
+            self.assertEqual(srcs[0][0], "Mail.ru")
+            self.assertIn("AniSekai", srcs[0][1])
+            self.assertEqual(srcs[1][0], "Google Drive")
+            eps = turkanime.turkanime_episodes(rows[0], srcs[0])
+            self.assertEqual(len(eps), 2)
+            self.assertEqual(eps[0].url, "https://my.mail.ru/video/embed/111")
+            g_eps = turkanime.turkanime_episodes(rows[0], srcs[1])
+            self.assertEqual(g_eps[0].url, "https://drive.google.com/uc?export=download&id=ABC123")
+
+    def test_mailru_resolver_picks_highest_quality(self):
+        embed_resp = Mock(text='<script>{"metadataUrl":"//my.mail.ru/+/video/meta/111"}</script>')
+        meta_resp = Mock()
+        meta_resp.json.return_value = {
+            "videos": [
+                {"key": "360p", "url": "//cdn59.my.mail.ru/low.mp4"},
+                {"key": "1080p", "url": "//cdn59.my.mail.ru/hd.mp4"},
+                {"key": "720p", "url": "//cdn59.my.mail.ru/mid.mp4"},
+            ]
+        }
+        with patch.object(transfer, "get", side_effect=[embed_resp, meta_resp]):
+            best = transfer._resolve_mailru("https://my.mail.ru/video/embed/111")
+        self.assertEqual(best, "https://cdn59.my.mail.ru/hd.mp4")
+
+    def test_archive_dub_tr_and_live_search(self):
+        docs = [
+            {"identifier": "show-dub-1", "title": "Cool Show English Dub", "format": ["MPEG4"], "subject": ["anime"]},
+            {"identifier": "show-dual-2", "title": "Great Show Dual Audio 1080p FLAC", "format": ["Matroska"], "subject": ["anime"]},
+        ]
+        dubbed = archive.dub_rows(docs)
+        self.assertEqual(dubbed[0].sub, "EN DUB")
+        self.assertEqual(dubbed[1].sub, "DUAL")
+        self.assertIn("FLAC", dubbed[1].genres)
+
+        fake_resp = Mock()
+        fake_resp.json.return_value = {"response": {"docs": [
+            {"identifier": "tr-show-1", "title": "Basilisk Türkçe Dublaj", "format": ["MPEG4"], "subject": ["anime"]},
+            {"identifier": "en-show-2", "title": "Cowboy Bebop 1080p", "format": ["Matroska"], "subject": ["anime"]},
+        ]}}
+        with patch.object(archive, "get", return_value=fake_resp):
+            live = archive.live_archive_search("Basilisk")
+        self.assertEqual(live[0].sub, "TR DUB")
+        self.assertEqual(live[1].sub, "EN")
+
+    def test_online_tr_subs_fetch_and_attach(self):
+        vid = self.root / "91 Days - 01.mkv"
+        vid.write_bytes(b"v")
+        idx_resp = Mock()
+        idx_resp.json.return_value = [{"type": "dir", "name": "91 Days", "url": "https://api.github.com/repos/ewgsta/animekalesi/contents/altyazilar/91%20Days"}]
+        dir_resp = Mock()
+        dir_resp.json.return_value = [{"type": "file", "name": "91 Days - 01.ass", "download_url": "https://raw.githubusercontent.com/ewgsta/animekalesi/main/a.ass"}]
+        dl_resp = Mock(content=b"[Script Info]\nTitle: 91 Days\n")
+        with (
+            patch.object(subtitles, "ANIMEKALESI_CACHE", self.root / "ak.json"),
+            patch.object(subtitles, "get", side_effect=[idx_resp, dir_resp, dl_resp]),
+        ):
+            downloaded, attached = subtitles.fetch_online_tr_subs("91 Days", self.root)
+        self.assertEqual(len(downloaded), 1)
+        self.assertTrue((self.root / "91 Days - 01.ass").is_file())

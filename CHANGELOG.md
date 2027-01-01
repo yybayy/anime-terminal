@@ -2,6 +2,14 @@
 
 ## Unreleased · 1.4 development
 
+### Catalog Expansion
+- Added **TürkAnime Arşivi** provider (`animeterm/turkanime.py`, `animeterm/providers/turkanime.py`): indexes 6,100+ Turkish-subtitled anime with Mail.ru (direct MP4 up to 1080p with HTTP 206 Range), Google Drive, and Yandex Disk mirrors.
+- Added Mail.ru highest-resolution MP4 resolver and lazy Yandex public file resolver in `animeterm/transfer.py`.
+- Expanded Internet Archive indexes (`animeterm/archive.py`) with Turkish Sub/Dub (`tr-ia-v1.json`), English Dub & Dual Audio (`en-dub-v1.json`), curated 1080p/4K anime collections (`en-col-v1.json`), and on-demand live search (`Ctrl+F`).
+- Added online Turkish subtitle fetching from `ewgsta/animekalesi` (232 series) in `animeterm/subtitles.py` (`--fetch-subs` and Library `S` fallback).
+- Extended `F2` catalog filter to 4 modes: `TR+EN → TR → EN → DUB`.
+- Included verified live seasonal Drive folders from `AnimeDeposuArsiv`.
+
 ### Phase 1 — Stability & Architecture
 - Cross-platform cache/config/state directories (`XDG` on Linux, `LOCALAPPDATA`/`APPDATA` on Windows) with automatic migration from legacy `~/.cache/adonis-anime/`.
 - Thread-local `requests.Session` in `core.py` for safe concurrent HTTP requests.

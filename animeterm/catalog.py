@@ -13,9 +13,11 @@ from .archive import (
     extra_quality,
     extra_rows,
     extra_videos,
+    tr_archive_index,
 )
 from .core import CACHE_DIR, SITES, Anime, error, norm, provider, resolution, save_json
 from .depot import depo_catalog, depo_content, depo_view, yandex_rows
+from .turkanime import turkanime_catalog, turkanime_episodes, turkanime_sources
 
 
 def catalog_changes(rows, site="adonis"):
@@ -69,6 +71,20 @@ def both_catalogs(force=False):
         except Exception:
             replies.put((site, []))
 
+    extra_q = queue.Queue()
+
+    def load_extra(name, fn):
+        try:
+            extra_q.put((name, fn()))
+        except Exception:
+            extra_q.put((name, ([], "")))
+
+    for name, fn in (
+        ("turkanime", lambda: turkanime_catalog(force)),
+        ("tr_ia", lambda: tr_archive_index(force)),
+    ):
+        threading.Thread(target=load_extra, args=(name, fn), daemon=True).start()
+
     for site, loader in (("adonis", catalog), ("depo", depo_catalog)):
         threading.Thread(target=read, args=(site, loader), daemon=True).start()
     loaded = {}
@@ -91,11 +107,23 @@ def both_catalogs(force=False):
                 ]
             except (ValueError, TypeError, OSError):
                 pass
+    extra_deadline = time.monotonic() + 10
+    extra_loaded = {}
+    for _ in range(2):
+        try:
+            name, (items, _) = extra_q.get(
+                timeout=max(0, extra_deadline - time.monotonic())
+            )
+            extra_loaded[name] = items
+        except queue.Empty:
+            break
     rows = loaded.get("adonis", []) + loaded.get("depo", [])
     # Share aliases between matching titles so English searches find both.
     aliases = {norm(a.title): (a.alt, a.terms) for a in loaded.get("adonis", [])}
     rows.extend(extra_rows())
     rows.extend(yandex_rows())
+    rows.extend(extra_loaded.get("tr_ia", []))
+    rows.extend(extra_loaded.get("turkanime", []))
     for a in rows:
         if norm(a.title) in aliases:
             alt, terms = aliases[norm(a.title)]
@@ -142,6 +170,8 @@ def quality_worker(a, replies):
     try:
         if provider(a) == "yandex":
             result = resolution([a.terms])
+        elif provider(a) == "turkanime":
+            result = "1080p / 360p"
         elif provider(a) in EXTRA:
             result = extra_quality(extra_videos(a))
         elif provider(a) == "adonis":
@@ -171,6 +201,12 @@ def fetch_view(mode, anime, source, out, english=False, force=False):
         elif provider(anime) == "yandex":
             src = ("Yandex Disk", resolution([anime.terms]), anime.url)
             out.put(("episodes", (src, episodes(src)), ""))
+            return
+        elif provider(anime) == "turkanime":
+            if mode == "episodes":
+                out.put(("episodes", (source, turkanime_episodes(anime, source)), ""))
+            else:
+                out.put(("sources", turkanime_sources(anime), ""))
             return
         elif provider(anime) in EXTRA:
             videos = extra_videos(anime)

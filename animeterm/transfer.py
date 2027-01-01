@@ -8,12 +8,52 @@ from urllib.parse import urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 
-from .core import filename, get, size
+from .core import YANDEX, filename, get, size
+
+
+def _resolve_mailru(embed_url):
+    """Resolve a my.mail.ru embed URL to its highest-resolution direct MP4 URL."""
+    page = get(embed_url).text
+    m = re.search(r'"metadataUrl"\s*:\s*"([^"]+)"', page)
+    if not m:
+        raise ValueError("Mail.ru video bilgisi bulunamadı.")
+    meta_url = m.group(1)
+    if meta_url.startswith("//"):
+        meta_url = "https:" + meta_url
+    data = get(meta_url).json()
+    videos = [
+        v for v in (data.get("videos") or []) if isinstance(v, dict) and v.get("url")
+    ]
+    if not videos:
+        raise ValueError("Mail.ru indirilebilir video sunmadı.")
+
+    def _q(item):
+        qm = re.search(r"(\d+)", str(item.get("key") or "0"))
+        return int(qm.group(1)) if qm else 0
+
+    best = max(videos, key=_q)
+    direct = best["url"]
+    if direct.startswith("//"):
+        direct = "https:" + direct
+    return direct
+
+
+def _resolve_yandex(public_url):
+    """Resolve a yadi.sk public file URL to a fresh direct download URL."""
+    data = get(YANDEX, params={"public_key": public_url}).json()
+    direct = data.get("file")
+    if not direct or not isinstance(direct, str):
+        raise ValueError("Yandex Disk indirme bağlantısını sunmadı.")
+    return direct
 
 
 def stream(url, offset):
     headers = {"Range": f"bytes={offset}-"} if offset else {}
-    if url.startswith("https://www.mediafire.com/file/"):
+    if url.startswith("https://my.mail.ru/"):
+        url = _resolve_mailru(url)
+    elif url.startswith("https://yadi.sk/"):
+        url = _resolve_yandex(url)
+    elif url.startswith("https://www.mediafire.com/file/"):
         page = BeautifulSoup(get(url).content, "html.parser")
         button = page.select_one("a#downloadButton[href]")
         if not button or not re.fullmatch(
@@ -29,6 +69,7 @@ def stream(url, offset):
             or host == "archive.org"
             or re.fullmatch(r"download[0-9]*\.mediafire\.com", host)
             or host.endswith((".yandex.ru", ".yandex.net", ".yandex.com"))
+            or host.endswith((".my.mail.ru", ".mail.ru"))
         ):
             raise ValueError("Beklenmeyen indirme adresi.")
         r = get(url, stream=True, headers=headers)

@@ -369,40 +369,254 @@ def extra_quality(videos):
 # or by a named English subtitle group. Do not cache full descriptions.
 MORE_QUERY = 'mediatype:movies AND NOT access-restricted-item:true AND NOT identifier:youtube-* AND NOT (subject:hentai OR subject:nsfw OR subject:adult OR subject:porn OR title:hentai) AND (title:subsplease OR title:horriblesubs OR title:"horrible subs" OR ((subject:anime OR subject:fansub OR title:anime OR title:naruto OR title:"one piece" OR title:boruto OR title:"dragon ball" OR title:bleach OR title:"detective conan" OR title:"attack on titan" OR title:"demon slayer" OR title:"hunter x hunter" OR title:"jujutsu kaisen" OR title:"my hero academia" OR title:"fairy tail" OR title:"one punch man" OR title:"black clover" OR title:"shingeki no kyojin") AND (description:"english sub" OR description:"english subs" OR description:"english subtitles" OR description:"eng sub" OR title:"english sub" OR title:"eng sub" OR title:"english subbed" OR title:"eng subs" OR title:"english subs")))'
 
+TR_IA_QUERY = 'mediatype:movies AND NOT access-restricted-item:true AND NOT identifier:youtube-* AND NOT (subject:hentai OR subject:nsfw OR subject:adult OR subject:porn) AND (subject:anime OR subject:"Japanese Animation" OR title:anime OR title:fansub OR title:naruto OR title:"one piece" OR title:digimon OR title:pokemon OR title:hellsing OR title:basilisk OR title:bleach OR title:"death note") AND (title:"türkçe" OR title:"turkce" OR title:"tr altyazi" OR title:"tr altyazı" OR title:"turkish sub" OR title:"turkish dub" OR title:"türkçe dublaj" OR title:"turkce dublaj" OR title:vosttr OR subject:"turkish" OR subject:"türkçe" OR description:"türkçe altyazı" OR description:"turkce altyazi" OR description:"türkçe dublaj" OR description:"turkce dublaj")'
 
-def expanded_index(force=False):
+DUB_QUERY = 'mediatype:movies AND NOT access-restricted-item:true AND NOT identifier:youtube-* AND NOT (subject:hentai OR subject:nsfw OR subject:adult OR subject:porn OR title:hentai OR title:review OR title:reaction OR title:trailer) AND (subject:anime OR subject:"Japanese Animation" OR collection:(anime OR anime-series OR animepacks OR anime_miscellaneous)) AND (title:"english dub" OR title:"eng dub" OR title:"dubbed" OR title:"dual audio" OR title:"dual-audio" OR subject:"english dub" OR subject:"dual audio" OR description:"english dub" OR description:"dual audio" OR description:"eng dub")'
+
+COLLECTION_QUERY = 'collection:(anime OR anime-series OR animepacks) AND mediatype:movies AND NOT access-restricted-item:true AND NOT identifier:youtube-* AND NOT (subject:hentai OR subject:nsfw OR subject:adult OR subject:porn OR title:hentai OR title:review OR title:reaction OR title:trailer) AND (title:1080p OR title:2160p OR title:4k OR title:720p OR title:bdrip OR title:bluray OR title:x265 OR title:hevc OR title:subbed OR title:subsplease OR title:horriblesubs)'
+
+FOREIGN_NON_EN = re.compile(
+    r"\b(?:sub espa[nñ]ol|espa[nñ]ol|sub indo|indo sub|vostfr|sub ita|sub pt|pt-br|legende|hindi|tamil|telugu|arabic|german sub|sub deutsch|korean dub|russian dub)\b",
+    re.I,
+)
+DUAL_RE = re.compile(r"\b(?:dual[ ._-]?audio|eng(?:lish)?\s*\+\s*jap(?:anese)?|multi[ ._-]?audio)\b", re.I)
+EN_DUB_RE = re.compile(r"\b(?:eng(?:lish)?[ ._-]*dub(?:bed)?|dubbed)\b", re.I)
+TR_DUB_RE = re.compile(r"\b(?:t[uü]rk[cç]e[ ._-]*dublaj|turkish[ ._-]*dub)\b", re.I)
+TR_SUB_RE = re.compile(r"\b(?:t[uü]rk[cç]e|turkce|tr[ ._-]*altyaz[iı]|turkish[ ._-]*sub|vosttr)\b", re.I)
+
+
+def _audio_codec(title):
+    audio = re.findall(
+        r"(?<![a-z0-9])(?:FLAC|AAC|E-?AC-?3|AC-?3|OPUS|DTS-HD|DTS|TrueHD)(?![a-z0-9])",
+        title,
+        re.I,
+    )
+    return "+".join(dict.fromkeys(c.upper() for c in audio)) or "?"
+
+
+def _kind_from(info, title, default="TV"):
+    if re.search(r"\bova\b", info, re.I):
+        return "OVA"
+    if re.search(r"\b(movie|film)\b", title, re.I):
+        return "Film"
+    return default
+
+
+def _parse_generic_docs(docs, force_sub=None):
+    rows = {}
+    for item in docs:
+        if not isinstance(item, dict):
+            continue
+        ident = item.get("identifier", "")
+        if not isinstance(ident, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._-]{1,150}", ident
+        ):
+            continue
+        if not isinstance(item.get("format"), list) or not MEDIA.intersection(
+            item["format"]
+        ):
+            continue
+        title = clean(item.get("title") or "")[:220]
+        if not title:
+            continue
+        subjects = item.get("subject") or []
+        tags = (
+            " ".join(map(str, subjects))
+            if isinstance(subjects, list)
+            else str(subjects)
+        )[:1000]
+        info = f"{title} {tags}"
+        if SKIP.search(info) or re.search(r"(?i)\b(?:recap|parody|clip|teaser|cosplay|tiktok|unboxing)\b", info):
+            continue
+        if force_sub == "EN" and FOREIGN_NON_EN.search(info) and not EN_LABEL.search(info):
+            continue
+        if force_sub == "TR":
+            sub = "TR DUB" if TR_DUB_RE.search(info) else "TR"
+            state = "TR Dublaj" if sub == "TR DUB" else "TR altyazı"
+        elif force_sub == "DUB":
+            sub = "DUAL" if DUAL_RE.search(info) else "EN DUB"
+            state = "Dual Audio" if sub == "DUAL" else "EN Dub"
+        else:
+            if TR_DUB_RE.search(info):
+                sub, state = "TR DUB", "TR Dublaj"
+            elif TR_SUB_RE.search(info):
+                sub, state = "TR", "TR altyazı"
+            elif DUAL_RE.search(info):
+                sub, state = "DUAL", "Dual Audio"
+            elif EN_DUB_RE.search(info):
+                sub, state = "EN DUB", "EN Dub"
+            else:
+                sub, state = "EN", "EN · IA"
+        codec = _audio_codec(title)
+        kind = _kind_from(info, title, sub if sub in ("EN", "DUAL") else "TV")
+        rows[IA + ident] = Anime(
+            title,
+            "",
+            tags[:300],
+            kind,
+            IA + ident,
+            kind=kind,
+            state=state,
+            sub=sub,
+            genres="Audio · " + codec,
+        )
+    return list(rows.values())
+
+
+def dub_rows(docs):
+    return _parse_generic_docs(docs, force_sub="DUB")
+
+
+def _cached_ia_index(cache_name, query, rows_limit, parser):
     from dataclasses import asdict
 
-    path = INDEX_FILE.with_name("supplement-v1.json")
+    path = INDEX_FILE.with_name(cache_name)
     old = []
     try:
         old = [Anime(**d) for d in json.loads(path.read_text(encoding="utf8"))]
-        if not force and old and time.time() - path.stat().st_mtime < INDEX_TTL:
+        if old and time.time() - path.stat().st_mtime < INDEX_TTL:
             return old, ""
     except (OSError, TypeError, ValueError):
-        pass
+        old = []
     try:
         data = get(
             "https://archive.org/advancedsearch.php",
             headers={"Accept-Encoding": "gzip"},
             params={
-                "q": MORE_QUERY,
+                "q": query,
                 "fl[]": ["identifier", "title", "subject", "format"],
-                "rows": 3500,
+                "rows": rows_limit,
                 "output": "json",
                 "sort[]": "downloads desc",
             },
         ).json()["response"]
-        # Search requires an English label in the title/description or a known
-        # subtitle group. Avoid transferring several MB of long descriptions.
-        docs = data["docs"]
-        rows = index_rows(docs, english_query=True)[len(EN_ITEMS) :]
+        rows = parser(data.get("docs") or [])
         if not rows:
             raise ValueError("Empty")
     except ERRORS:
-        return old, "EN ek dizin çevrimdışı"
+        return old, f"{cache_name} çevrimdışı" if not old else ""
     try:
         save_json(path, [asdict(a) for a in rows])
     except OSError:
         pass
     return rows, ""
+
+
+def tr_archive_index(force=False):
+    if force:
+        INDEX_FILE.with_name("tr-ia-v1.json").unlink(missing_ok=True)
+    return _cached_ia_index(
+        "tr-ia-v1.json",
+        TR_IA_QUERY,
+        500,
+        lambda docs: _parse_generic_docs(docs, force_sub="TR"),
+    )
+
+
+def dub_index(force=False):
+    if force:
+        INDEX_FILE.with_name("en-dub-v1.json").unlink(missing_ok=True)
+    return _cached_ia_index("en-dub-v1.json", DUB_QUERY, 3000, dub_rows)
+
+
+def collection_index(force=False):
+    if force:
+        INDEX_FILE.with_name("en-col-v1.json").unlink(missing_ok=True)
+    return _cached_ia_index(
+        "en-col-v1.json",
+        COLLECTION_QUERY,
+        3500,
+        lambda docs: _parse_generic_docs(docs, force_sub="EN"),
+    )
+
+
+def live_archive_search(query, limit=60):
+    """Run an on-demand live Archive.org search for any anime title."""
+    cleaned = re.sub(r'["\\():]+', " ", str(query or "")).strip()
+    if len(cleaned) < 2:
+        return []
+    q = (
+        f'mediatype:movies AND NOT access-restricted-item:true '
+        f'AND NOT identifier:youtube-* '
+        f'AND NOT (subject:hentai OR subject:nsfw OR subject:adult OR subject:porn) '
+        f'AND (collection:anime OR collection:anime_miscellaneous OR collection:animepacks '
+        f'OR subject:anime OR subject:"Japanese Animation" OR title:anime OR title:fansub) '
+        f'AND title:("{cleaned}")'
+    )
+    data = get(
+        "https://archive.org/advancedsearch.php",
+        headers={"Accept-Encoding": "gzip"},
+        params={
+            "q": q,
+            "fl[]": ["identifier", "title", "subject", "format"],
+            "rows": limit,
+            "output": "json",
+            "sort[]": "downloads desc",
+        },
+    ).json()["response"]
+    return _parse_generic_docs(data.get("docs") or [], force_sub=None)
+
+
+def expanded_index(force=False):
+    import queue
+    import threading
+    from dataclasses import asdict
+
+    path = INDEX_FILE.with_name("supplement-v1.json")
+
+    def load_supplement():
+        old = []
+        try:
+            old = [Anime(**d) for d in json.loads(path.read_text(encoding="utf8"))]
+            if not force and old and time.time() - path.stat().st_mtime < INDEX_TTL:
+                return old, ""
+        except (OSError, TypeError, ValueError):
+            pass
+        try:
+            data = get(
+                "https://archive.org/advancedsearch.php",
+                headers={"Accept-Encoding": "gzip"},
+                params={
+                    "q": MORE_QUERY,
+                    "fl[]": ["identifier", "title", "subject", "format"],
+                    "rows": 3500,
+                    "output": "json",
+                    "sort[]": "downloads desc",
+                },
+            ).json()["response"]
+            docs = data["docs"]
+            rows = index_rows(docs, english_query=True)[len(EN_ITEMS) :]
+            if not rows:
+                raise ValueError("Empty")
+        except ERRORS:
+            return old, "EN ek dizin çevrimdışı"
+        try:
+            save_json(path, [asdict(a) for a in rows])
+        except OSError:
+            pass
+        return rows, ""
+
+    replies = queue.Queue()
+
+    def run(idx, fn):
+        try:
+            replies.put((idx, fn()))
+        except Exception:
+            replies.put((idx, ([], "")))
+
+    tasks = [
+        load_supplement,
+        lambda: dub_index(force),
+        lambda: collection_index(force),
+    ]
+    for i, fn in enumerate(tasks):
+        threading.Thread(target=run, args=(i, fn), daemon=True).start()
+    merged = {}
+    warnings = []
+    for _ in tasks:
+        _, (items, warn) = replies.get()
+        if warn:
+            warnings.append(warn)
+        for item in items:
+            merged.setdefault(item.url, item)
+    return list(merged.values()), " · ".join(warnings)

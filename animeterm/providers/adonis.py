@@ -1,5 +1,5 @@
 from ..adonis import catalog, episodes, sources
-from ..core import FOLDER, IA, MF, SITE, resolution
+from ..core import FOLDER, IA, MF, SITE, TURKANIME, resolution
 from . import Provider, register
 
 PROVIDER = register(
@@ -9,7 +9,7 @@ PROVIDER = register(
         matches=lambda url: (
             url.startswith(SITE)
             or (
-                not url.startswith(("https://yadi.sk/", IA, MF, FOLDER))
+                not url.startswith(("https://yadi.sk/", IA, MF, FOLDER, TURKANIME))
                 and url.startswith("https://")
             )
         ),

@@ -177,6 +177,7 @@ SITES = {
     "ia": "Internet Archive",
     "yandex": "Yandex Disk",
     "cinnet": "Cinnet Fansub",
+    "turkanime": "TürkAnime Arşivi",
 }
 
 
@@ -249,6 +250,8 @@ def provider(a):
         return "ia"
     if a.url.startswith(MF):
         return "cinnet"
+    if a.url.startswith(TURKANIME):
+        return "turkanime"
     return "depo" if a.url.startswith(FOLDER) else "adonis"
 
 
@@ -340,3 +343,4 @@ FOLDER = "https://drive.google.com/drive/folders/"
 
 IA = "https://archive.org/details/"
 MF = "https://www.mediafire.com/folder/"
+TURKANIME = "https://raw.githubusercontent.com/Berke-aras/turkanime-arsiv/main/kaynak/b/"

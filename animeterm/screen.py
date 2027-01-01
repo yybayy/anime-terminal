@@ -122,7 +122,9 @@ def draw(self, title, lines, unused, prompt):
     sub_filter = getattr(self, "sub_filter", "all")
     if sub_filter == "all" and self.english:
         sub_filter = "en"
-    badge_key = {"tr": "subs_tr", "en": "subs_en"}.get(sub_filter, "subs_all")
+    badge_key = {"tr": "subs_tr", "en": "subs_en", "dub": "subs_dub"}.get(
+        sub_filter, "subs_all"
+    )
     badge = self.t(badge_key)
     bx = 19
     put(1, bx, f"[{badge}]", 19, True)

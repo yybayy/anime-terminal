@@ -12,8 +12,8 @@ Türkçe ve İngilizce altyazılı animeleri terminalden aramak, indirmek, yöne
 
 ## Öne Çıkanlar
 
-- **Birleşik TR + EN katalog:** Adonis Fansub, Anime Deposu, Anime İndir, Internet Archive ve Cinnet Fansub (Google Drive, Yandex Disk, MediaFire).
-- **Canlı arama ve gruplama:** Yazım hatası toleransı, `Tab` tamamlama, sürüm gruplama, kalite/ses bilgisi, `1080p+` filtresi, favoriler, yeniler takibi, disk önbelleği ve kesinti koruması.
+- **Geniş TR + EN + DUB birleşik katalog:** Adonis Fansub, **TürkAnime Arşivi** (6.100+ Türkçe altyazılı anime; Mail.ru 1080p, Google Drive ve Yandex Disk), Anime Deposu, Anime İndir, Internet Archive (TR Altyazı/Dublaj, EN Altyazı, EN Dublaj, Dual Audio ve 1080p/4K koleksiyonlar) ve Cinnet Fansub.
+- **Canlı arama ve gruplama:** Yazım hatası toleransı, `Tab` tamamlama, sürüm gruplama, kalite/ses bilgisi, `1080p+` filtresi, Archive.org canlı arama (`Ctrl+F`), favoriler, yeniler takibi, disk önbelleği ve kesinti koruması.
 - **Modern yuvarlak çerçeveli TUI:** Sabit 2 satırlı alt kısayol çubuğu, yarım blok (`▀`) Unicode kapak önizlemeleri, fare + klavye desteği ve **5 tam dil desteği** (`TR`, `EN`, `ES`, `RU`, `ZH`).
 - **Sağlam indirme ve USB desteği:** Tekli/çoklu/aralık/klasör indirme, SQLite kuyruğu, ayarlanabilir paralel indirme (1–3) ve otomatik yeniden deneme, `.part` devamı, FAT32 4 GiB ve boş alan kontrolü, USB çıkarılma koruması.
 - **Kitaplık ve Anime4K oynatma:** Yerel ve USB klasörlerini tarar, `mpv` ile oynatır; 6 Anime4K v4.0 shader'ı (`Kapalı` / `Hafif` / `Dengeli CNN_M` / `Yüksek`), ayarlanabilir `hwdec` (`auto-safe` / `vaapi` / `nvdec`), sıkıştırmalı + taşınmaya dayanıklı izleme geçmişi ve otomatik sonraki bölüm geçişi sunar.
@@ -52,6 +52,7 @@ anime --hd               # 1080p+ etiketlerini filtrele
 anime --liste "91 days"  # sonuçları yazdır ve çık
 anime --inspect file.mkv # video ve TV uyumluluğunu incele
 anime --attach-subs DIR  # harici Türkçe altyazıları eşleştir
+anime --fetch-subs NAME  # animekalesi arşivinden TR altyazı indir
 anime --update           # temiz git kurulumunu güncelle / sürüm kontrol et
 ```
 
@@ -60,7 +61,8 @@ anime --update           # temiz git kurulumunu güncelle / sürüm kontrol et
 | Ekran | Tuş | İşlev |
 | --- | --- | --- |
 | **Katalog** | `Tab` / `Enter` | Tamamla / aç veya sürümlere gir |
-| | `F2` | Altyazı filtresi (`TR+EN` → `TR` → `EN`) |
+| | `F2` | Altyazı/dublaj filtresi (`TR+EN` → `TR` → `EN` → `DUB`) |
+| | `Ctrl+F` | Archive.org canlı arama |
 | | `Ctrl+S` / `F12` | Sıralama (`Varsayılan` → `Puan` → `4K/1080p` → `Yeni`) |
 | | `F3` / `F4` / `F5` | Yeniler / `1080p+` / Yenile |
 | | `F8` / `F9` | Favoriye ekle/çıkar ★ / Favoriler |
