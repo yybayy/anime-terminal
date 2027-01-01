@@ -8,13 +8,17 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from . import config as cfg_mod
 from .app import Browser
 from .catalog import unified_catalog
-from .core import ERRORS, SITES, default_dir, error, provider
+from .core import ERRORS, SITES, default_dir, error, migrate_legacy_cache, provider
 from .media import inspect_file
+from .subtitles import attach_folder_subs
 
 
 def run():
+    migrate_legacy_cache()
+    cfg = cfg_mod.load()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ad", nargs="*", help="Anime adı")
     parser.add_argument("-o", "--klasor", type=Path, help="Kayıt klasörü")
@@ -35,26 +39,37 @@ def run():
         "--inspect", type=Path, help="Yerel video ve altyazıları incele"
     )
     parser.add_argument(
-        "--update", action="store_true", help="Temiz Git kopyasını güncelle"
+        "--attach-subs",
+        type=Path,
+        help="Klasördeki harici altyazıları bölüm adlarıyla eşleştir",
+    )
+    parser.add_argument(
+        "--update", action="store_true", help="Temiz Git kopyasını güncelle veya sürüm kontrol et"
     )
     args = parser.parse_args()
+    auto_update = cfg.get("auto_update") or os.environ.get("ANIME_AUTO_UPDATE") == "1"
     if args.update or (
-        os.environ.get("ANIME_AUTO_UPDATE") == "1"
-        and not args.inspect
-        and not args.liste
+        auto_update and not args.inspect and not args.liste and not args.attach_subs
     ):
-        from .updates import update
+        from .updates import check_for_updates
 
         if args.update:
-            return update()
+            return check_for_updates()
         try:
-            update()
+            check_for_updates()
         except ERRORS as exc:
             print(error(exc), file=sys.stderr)
     if args.inspect:
-        print(*inspect_file(args.inspect), sep="\n")
+        print(*inspect_file(args.inspect, lang=cfg.get("lang", "tr")), sep="\n")
         return
-    root = (args.klasor or default_dir()).expanduser().absolute()
+    if args.attach_subs:
+        attached = attach_folder_subs(args.attach_subs, lang_tag="tr")
+        for video, dest in attached:
+            print(f"{video.name}  ←  {dest.name}")
+        print(f"{len(attached)} altyazı eşleştirildi.", file=sys.stderr)
+        return
+    configured_dir = Path(cfg["download_dir"]) if cfg.get("download_dir") else None
+    root = (args.klasor or configured_dir or default_dir()).expanduser().absolute()
     initial = " ".join(args.ad)
 
     def start(win):

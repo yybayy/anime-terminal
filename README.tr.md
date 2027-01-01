@@ -1,92 +1,82 @@
-[Türkçe](README.tr.md) · [English](README.md)
+<p align="center">
+  <a href="README.md">English</a> | <b>Türkçe</b>
+</p>
 
-# Anime Terminal
+# anime-terminal
 
-Anime adını yaz, kaynakları karşılaştır ve seçtiğin bölümleri bilgisayara veya USB belleğe kaydet. Linux ve Windows için klavye ve fare destekli bir terminal uygulaması.
+Türkçe ve İngilizce altyazılı animeleri terminalden aramak, indirmek, yönetmek ve `mpv` + Anime4K v4.0 shader'larıyla izlemek için geliştirilmiş Linux ve Windows destekli açık kaynaklı araç.
 
-## İlk indirme
+<p align="center">
+  <img src="assets/screenshot.png" alt="anime-terminal ekran görüntüsü" width="850" />
+</p>
 
-1. Doğrudan yazmaya başla. Örneğin `one puch` yaz, **Tab** ile tamamla. **↑ ↓** ile bir satır seç ve **Enter** ile aç.
-2. Varsa sürüm, kaynak veya klasör seç. Tek bölüm için **Enter**, birkaç bölüm için **Boşluk**, açık klasörün tamamı için **A** kullan.
-3. **Enter** ile hedefe geç. Bilgisayar veya USB seç, **Enter** ile özeti aç. Boyutu, olası eksikleri ve boş alanı kontrol et. **Enter** ile kuyruğa ekle. **Esc** geri döner.
-4. İndirme sürerken **Esc** ile kataloğa dönebilirsin. **F11** veya **Ctrl+D** kuyruğu açar. **Boşluk** duraklatır veya yeniden dener. **P** tümünü duraklatır, **R** bekletilenleri ve hatalı işleri yeniden başlatır. Biten dosyada **Enter** TV için teknik bilgileri açar.
+## Öne Çıkanlar
 
-| Tuş | İşlev |
-| --- | --- |
-| F1 | Yardım ve yazılı komutlar |
-| F2 | Bölüm listesinden kaynağa dön |
-| F3 · F4 · F5 | Yeniler · bilinen 1080p+ etiketleri · yenile |
-| F6 · F7 | Kitaplık · arayüz dili |
-| F8 · F9 | Favoriye ekle veya çıkar · favorileri göster |
-| ← → · Esc · F10 | Sayfa · temizle veya geri dön · çık |
-
-80×24 pencere yeterli. 135×36 boyutunda detay paneli ve uygun kaynaklarda renkli kapak önizlemesi görünür. Bazı iletiler yalnızca Türkçe veya İngilizcedir.
-
-## Kitaplık ve mpv
-
-**F6** veya **Ctrl+L** ile Kitaplık açılır. İndirme dizini, geçmişteki tamamlanmış hedefler ve bağlı USB'nin Anime dizini taranır. USB kökünde ve bir alt klasöründeki videolar da görünür. **F5** listeyi yeniler. Klasörde **Enter** bölümleri açar. Videoda **Enter** mpv ile oynatır. **Esc** geri döner.
-
-**Kaldığın yer** — Kitaplık son açtığın klasörü seçer. Klasör satırında sıradaki video, kayıtlı dakika ve tamamlanan video sayısı görünür. Klasörü açınca **Enter** ile kaldığın yerden devam edebilirsin. **✓** sonuna kadar oynatılmış videoyu, **▶** yarım kalan videoyu gösterir. Atladığın bölüm tamamlanmış sayılmaz.
-
-mpv aynı klasördeki bir sonraki videoya otomatik geçer. Dosya adları sayısal sıraya göre dizilir. Son dosyadan sonra oynatma durur. Farklı sezonları veya ekstraları ayrı klasörlere koyabilirsin.
-
-Konum oynatma sırasında iki saniyede bir ve normal kapanışta kaydedilir. Geçmiş yalnızca Kitaplık üzerinden başlatılan oynatmalar için tutulur. Kayıtlar bu bilgisayarda dosya yoluna bağlıdır. Dosyayı taşırsan veya USB başka bir yola bağlanırsa eski konum eşleşmeyebilir. Geçmişi sıfırlamak için uygulamayı ve mpv'yi kapattıktan sonra durum dizinindeki `watch-v1.jsonl` dosyasını kaldırabilirsin.
-
-Oynatma için mpv komutu PATH üzerinde bulunmalı. Fedora'da `sudo dnf install mpv` kullanabilirsin. **V** ile uygulama profili ve kendi mpv ayarların arasında geçebilirsin. Uygulama profili [Anime4K v4.0](https://github.com/bloc97/Anime4K) için altı filtreyi, renk bantlarını azaltma ayarını, stereo sesi ve öncelikle Türkçe altyazıyı kullanır. Oynatıcıda **F2** filtreleri açar, **F3** kapatır. Bu işlem görüntüyü oynatırken ölçekler. Dosyanın çözünürlüğü değişmez.
-
-mpv ve Haruna ayarlarına yazılmaz. Filtreler ve Lua betiği önbellekte tutulur. Linux'ta VAAPI, diğer sistemlerde otomatik donanım hızlandırma seçilir. uosc gibi kişisel eklentiler paketlenmez.
+- **Birleşik TR + EN katalog:** Adonis Fansub, Anime Deposu, Anime İndir, Internet Archive ve Cinnet Fansub (Google Drive, Yandex Disk, MediaFire).
+- **Canlı arama ve gruplama:** Yazım hatası toleransı, `Tab` tamamlama, sürüm gruplama, kalite/ses bilgisi, `1080p+` filtresi, favoriler, yeniler takibi, disk önbelleği ve kesinti koruması.
+- **Modern yuvarlak çerçeveli TUI:** Sabit 2 satırlı alt kısayol çubuğu, yarım blok (`▀`) Unicode kapak önizlemeleri, fare + klavye desteği ve **5 tam dil desteği** (`TR`, `EN`, `ES`, `RU`, `ZH`).
+- **Sağlam indirme ve USB desteği:** Tekli/çoklu/aralık/klasör indirme, SQLite kuyruğu, ayarlanabilir paralel indirme (1–3) ve otomatik yeniden deneme, `.part` devamı, FAT32 4 GiB ve boş alan kontrolü, USB çıkarılma koruması.
+- **Kitaplık ve Anime4K oynatma:** Yerel ve USB klasörlerini tarar, `mpv` ile oynatır; 6 Anime4K v4.0 shader'ı (`Kapalı` / `Hafif` / `Dengeli CNN_M` / `Yüksek`), ayarlanabilir `hwdec` (`auto-safe` / `vaapi` / `nvdec`), sıkıştırmalı + taşınmaya dayanıklı izleme geçmişi ve otomatik sonraki bölüm geçişi sunar.
+- **Ek özellikler:** İsteğe bağlı önbellekli AniList metadata zenginleştirme, FFprobe TV uyumluluğu inceleme, harici Türkçe `.srt`/`.ass` eşleştirme yardımcısı ve kalıcı Ayarlar ekranı (`Ctrl+P`).
 
 ## Kurulum
 
-Python 3.10 veya üzeri ve Git gerekir. [Yayımlanmış sürümler](https://github.com/yybayy/anime-terminal/releases) ana daldaki tüm özellikleri içermeyebilir. Güncel kod için aşağıdaki adımları kullan.
+### Tek satırlık kurulum
 
-```sh
-git clone https://github.com/yybayy/anime-terminal.git
-cd anime-terminal
+- **Linux / macOS:**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/yybayy/anime-terminal/main/install.sh | bash
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/yybayy/anime-terminal/main/install.ps1 | iex
+  ```
+
+### `pipx` / `pip` ile
+
+```bash
+pipx install git+https://github.com/yybayy/anime-terminal.git
 ```
 
-**Linux**
+### Hazır dosyalar
 
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python anime
+[Releases](https://github.com/yybayy/anime-terminal/releases) sayfasından `anime.exe` (Windows) veya `anime-linux` (Linux) indirilebilir.
+
+## Kullanım
+
+```bash
+anime                    # etkileşimli katalogu aç
+anime "Attack on Titan"  # doğrudan ara
+anime --en               # İngilizce arşivle başlat
+anime --hd               # 1080p+ etiketlerini filtrele
+anime --liste "91 days"  # sonuçları yazdır ve çık
+anime --inspect file.mkv # video ve TV uyumluluğunu incele
+anime --attach-subs DIR  # harici Türkçe altyazıları eşleştir
+anime --update           # temiz git kurulumunu güncelle / sürüm kontrol et
 ```
 
-**Windows PowerShell**
+## Kısayollar
 
-```powershell
-py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe anime
-```
+| Ekran | Tuş | İşlev |
+| --- | --- | --- |
+| **Katalog** | `Tab` / `Enter` | Tamamla / aç veya sürümlere gir |
+| | `F2` | Altyazı filtresi (`TR+EN` → `TR` → `EN`) |
+| | `Ctrl+S` / `F12` | Sıralama (`Varsayılan` → `Puan` → `4K/1080p` → `Yeni`) |
+| | `F3` / `F4` / `F5` | Yeniler / `1080p+` / Yenile |
+| | `F8` / `F9` | Favoriye ekle/çıkar ★ / Favoriler |
+| **Genel** | `F1` / `F6` / `F7` | Yardım / Kitaplık / Dil (`TR`/`EN`/`ES`/`RU`/`ZH`) |
+| | `F11` (`Ctrl+D`) / `Ctrl+P` / `F10` | Kuyruk / Ayarlar / Çıkış |
+| **Bölümler** | `Boşluk` / `A` / `F2` / `Enter` | İşaretle / Klasör seç / Kaynak değiştir / Hedef |
+| **Kuyruk** | `Boşluk` / `P` / `R` | Duraklat/devam / Tümünü duraklat / Sürdür |
+| | `D` (`Del`) / `C` / `O` / `Enter` | Sil / Bitenleri temizle / Klasör / İncele |
+| **Kitaplık** | `Enter` / `V` / `I` | Oynat/devam / Anime4K profili / İncele (`FFprobe`) |
+| | `M` / `R` / `S` / `O` / `X` | İzlendi işaretle / Sıfırla / Altyazı / Klasör / Sil |
 
-İsteğe bağlı FFmpeg paketindeki ffprobe, yerel dosyanın akışlarını ölçer. Linux'ta USB taraması lsblk kullanır. Bağlanmamış belleği dosya yöneticisinde açabilir veya udisksctl kullanabilirsin.
+## Yapılandırma
 
-## Komutlar
+Linux'ta `~/.config/anime-terminal/config.json`, Windows'ta `%APPDATA%\anime-terminal\config.json` altında saklanır ve uygulama içinden **`Ctrl+P`** ile düzenlenir:
+- İndirme klasörü, dil, eşzamanlı indirme (`1–3`), yeniden deneme (`0–5`), `hwdec`, Anime4K seviyesi, otomatik güncelleme ve AniList zenginleştirme.
 
-Aşağıda python yerine yukarıdaki sanal ortamın yorumlayıcısını kullan.
+## Yasal Uyarı
 
-```sh
-python anime "One Punch"
-python anime --en --hd --liste
-python anime --favoriler -o "Anime"
-python anime --inspect "video.mkv"
-python anime --update
-python -m unittest discover -s tests -v
-python tools/build.py anime.pyz
-```
-
-`--update` yalnızca değişiklik yapılmamış resmi Git kopyasındaki main dalını ileri alır. Aynı işlemi her açılışta yapmak için isteğe bağlı olarak `ANIME_AUTO_UPDATE=1` ayarla. Yeni kod sonraki açılışta yüklenir. Bağımlılıklar değişirse pip adımını tekrarla. Tek dosyalık Python paketi bağımlılıkları içermez ve Git güncellemesini desteklemez.
-
-## Kaynaklar ve sınırlar
-
-Tek aramada Adonis Fansub, Anime Deposu, Anime İndir, Internet Archive ve Cinnet Fansub sonuçları görünür. TR ve EN kaynak veya yayıncı etiketidir. İngilizce aramada açıklamalar ve altyazı ekipleri de taranır. --en yalnızca İngilizce sonuçları gösterir. Yandex bağlantıları elle kontrol edilmiş bir listeden gelir. Türkçe liste yaklaşık iki dakikada, İngilizce dizin altı saatte yenilenir. F5 önbelleği atlar. Kesintide son başarılı liste kullanılabilir.
-
-Başlık sayısı yaklaşık gruplamadır. Aynı adın farklı sürümleri olabilir. Kaynak ve dosya adı etiketleri altyazı, ses, doğal 4K veya HDR garantisi vermez. Bilinmeyen kalite F4 filtresine girmez. Bölüm boşlukları adlardan tahmin edilir. FFprobe yalnızca seçilen yerel dosyayı inceler. Görüntüye işlenmiş yazıları okuyamaz. Aynı klasördeki video.tr.srt gibi eşleşmeler listelenir.
-
-Tek dosya indirilir. Sunucu desteklerse yarım .part dosyası sürdürülür. Uygulama kapanınca yarım işler duraklar. Süresi dolan bağlantıda kaynağı yeniden aç. FAT32 tek dosyada 4 GiB ve üzerini desteklemez. Medya barındırmayız. Yalnızca kaydetme hakkın olan içerikleri indir. Üçüncü tarafların izinleri, bağlantıları ve dosyaları doğrulanmaz.
-
-## Yerel veriler ve kaldırma
-
-Uygulamayı kapatıp proje klasörünü ve oluşturduğun komut kopyasını kaldır. Varsayılan olarak ev dizininde .local/state/anime-terminal altında kuyruk, bağlantılar, hedefler ve geçmiş, .cache/anime-terminal ile .cache/adonis-anime altında kataloglar, .config/anime-terminal altında tercihler saklanır. XDG değişkenleri bu yolları değiştirebilir. İstersen bu dizinleri ayrıca kaldır. İndirdiğin dosyalar ayrı kalır.
+Bu araç yalnızca herkese açık bağlantıları tarar; kendi bünyesinde medya dosyası barındırmaz. Yalnızca izinli olduğunuz içerikleri indirin.

@@ -17,13 +17,79 @@ import requests
 SITE = "https://adonisfansub.com/"
 
 YANDEX = "https://cloud-api.yandex.net/v1/disk/public/resources"
-HTTP = requests.Session()
-HTTP.headers.update(
-    {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AnimeTerminal/1.3",
-        "Accept-Encoding": "identity",
-    }
-)
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AnimeTerminal/1.4"
+_HTTP_LOCAL = threading.local()
+
+
+def session():
+    """Return a thread-local requests.Session for safe concurrent access."""
+    sess = getattr(_HTTP_LOCAL, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        sess.headers.update(
+            {
+                "User-Agent": USER_AGENT,
+                "Accept-Encoding": "identity",
+            }
+        )
+        _HTTP_LOCAL.session = sess
+    return sess
+
+
+def _platform_dirs():
+    if os.name == "nt":
+        local = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        roaming = Path(os.getenv("APPDATA") or Path.home() / "AppData" / "Roaming")
+        return (
+            local / "anime-terminal" / "cache",
+            roaming / "anime-terminal",
+            local / "anime-terminal" / "state",
+        )
+    return (
+        Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache") / "anime-terminal",
+        Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+        / "anime-terminal",
+        Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+        / "anime-terminal",
+    )
+
+
+CACHE_DIR, CONFIG_DIR, STATE_DIR = _platform_dirs()
+INDEX_FILE = CACHE_DIR / "en-index-v1.json"
+BOOKMARKS = CONFIG_DIR / "favorites.json"
+
+
+def migrate_legacy_cache(legacy_dir=None, cache_dir=None, config_dir=None):
+    """Safely migrate files from legacy cache directories without overwriting."""
+    if legacy_dir is None:
+        base = (
+            Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+            if os.name == "nt"
+            else Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache")
+        )
+        legacy_dir = base / "adonis-anime"
+    cache_dir = cache_dir or CACHE_DIR
+    config_dir = config_dir or CONFIG_DIR
+    if not legacy_dir.is_dir():
+        return []
+    moved = []
+    mappings = [("lang.txt", config_dir / "lang.txt")]
+    for name in ("katalog", "depo", "english", "ia", "yandex"):
+        mappings.append((f"{name}.json", cache_dir / f"diff-{name}.json"))
+    for src_name, dst in mappings:
+        src = legacy_dir / src_name
+        if not src.is_file() or src.is_symlink() or dst.exists():
+            continue
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            src.unlink()
+            moved.append(dst)
+        except OSError:
+            continue
+    return moved
+
+
 EXT = {".mp4", ".mkv", ".avi", ".webm", ".m4v", ".mov", ".ts"}
 ERRORS = (
     subprocess.SubprocessError,
@@ -93,7 +159,7 @@ LIMIT = threading.BoundedSemaphore(5)
 
 def get(url, **kwargs):
     with LIMIT:
-        r = HTTP.get(url, timeout=(7, 35 if kwargs.get("stream") else 20), **kwargs)
+        r = session().get(url, timeout=(7, 35 if kwargs.get("stream") else 20), **kwargs)
     if not r.ok:
         r.close()
         raise ValueError(f"HTTP {r.status_code} · {urlparse(url).hostname}")
@@ -154,17 +220,6 @@ def selection(s, n):
 
 
 REFRESH = 120
-
-
-CACHE_DIR = (
-    Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache") / "anime-terminal"
-)
-INDEX_FILE = CACHE_DIR / "en-index-v1.json"
-BOOKMARKS = (
-    Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
-    / "anime-terminal"
-    / "favorites.json"
-)
 
 
 def save_json(path, data):

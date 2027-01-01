@@ -7,6 +7,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import config as cfg_mod
 from .archive import EXTRA, video_tag
 from .catalog import catalog_changes, fetch_view, quality_worker
 from .core import (
@@ -27,8 +28,14 @@ from .core import (
     size,
     total_size,
 )
-from .language import EP_WORD, LANG_FILE, LANG_ORDER, LANGS, META_TR
+from .desk import Desk
+from .discovery import series
+from .language import LANG_FILE, LANG_ORDER, LANGS, tr_meta, tr_text
+from .media import episode_info
 from .storage import check_space, current_drive, free_bytes, scan_usb
+
+SUB_FILTERS = ("all", "tr", "en")
+SORT_MODES = ("default", "score", "hd", "new")
 
 
 def theme():
@@ -85,14 +92,11 @@ def theme():
         curses.init_pair(i, *pair)
 
 
-from .desk import Desk
-from .discovery import series
-from .media import episode_info
-
-
 class Browser(Desk):
     def __init__(self, screen, root, initial, english=False):
         self.english = english
+        self.sub_filter = "all"
+        self.sort_mode = "default"
         self.stars = favorites()
         self.only_stars = False
         self.hd_only = False
@@ -135,10 +139,10 @@ class Browser(Desk):
         self.side = 0
         self.results = []
         self.marked = set()
-        self.lang = "tr"
+        self.lang = self.cfg.get("lang", "tr")
         try:
             saved = LANG_FILE.read_text(encoding="utf-8").strip()
-            if saved in LANGS:
+            if saved in LANGS and saved != self.lang and not cfg_mod.CONFIG_FILE.exists():
                 self.lang = saved
         except OSError:
             pass
@@ -203,7 +207,11 @@ class Browser(Desk):
         if 0 <= self.cursor < len(self.results):
             chosen = self.results[self.cursor]
             height, width = self.win.getmaxyx()
-            if self.colors and height >= 36 and width >= 106:
+            if self.cfg.get("anilist_enrich") and not chosen.score:
+                enriched = self.anilist.request(chosen.title, enabled=True)
+                if enriched and enriched.get("cover") and not chosen.cover:
+                    chosen.cover = enriched["cover"]
+            if self.colors and height >= 32 and width >= 106:
                 self.covers.preview(chosen)
             candidates = (
                 [chosen]
@@ -257,7 +265,7 @@ class Browser(Desk):
         elif mode == "sources":
             self.source = None
             if self.site == "depo":
-                self.source = branch or ("Google Drive", "Arşiv", self.anime.url)
+                self.source = branch or ("Google Drive", self.t("archive"), self.anime.url)
         if self.site == "depo" and mode != "catalog":
             self.files = []
         self.page = self.saved_page if mode == "catalog" else 0
@@ -299,7 +307,7 @@ class Browser(Desk):
         anchor = self.row_id(self.cursor) if self.cursor >= 0 else None
         self.next_check = time.monotonic() + REFRESH
         if result is None:
-            self.problem = message + " · yenile ile tekrar dene"
+            self.problem = f"{message} · {self.t('press_refresh')}"
             return
         self.checked = time.strftime("%H:%M:%S")
         self.problem = ""
@@ -346,7 +354,7 @@ class Browser(Desk):
             if len(sections) > 1 and self.section not in sections:
                 self.sections = sections
                 self.section = None
-                self.options = [("Klasör", s or "Ana klasör", s) for s in sections]
+                self.options = [(self.t("folder_label"), s or "/", s) for s in sections]
                 self.mode = "sources"
                 self.files = []
                 self.cursor = -1
@@ -384,8 +392,23 @@ class Browser(Desk):
         entries = self.row_ids()
         return entries[index] if index < len(entries) else None
 
+    def _score_val(self, a):
+        try:
+            return float((a.score or "0").replace(",", "."))
+        except ValueError:
+            return 0.0
+
+    def _res_val(self, a):
+        q = self.quality_label(a)
+        m = re.findall(r"(4320|2160|1440|1080|900|720|576|540|480|360|240)p", q)
+        return max((int(n) for n in m), default=0)
+
     def raw_matches(self):
         pool = self.rows
+        if self.sub_filter == "tr":
+            pool = [a for a in pool if a.sub == "TR"]
+        elif self.sub_filter == "en":
+            pool = [a for a in pool if a.sub == "EN"]
         if self.only_stars:
             pool = [a for a in pool if a.url in self.stars]
         if self.hd_only:
@@ -400,21 +423,29 @@ class Browser(Desk):
             return [a for a in pool if a.url in self.new]
         key = norm(text)
         if not key:
-            return pool
-        if self.win and text.isdecimal():
-            return pool
-        if text.isdecimal() and 1 <= int(text) <= len(pool):
+            matched = list(pool)
+        elif self.win and text.isdecimal():
+            matched = list(pool)
+        elif text.isdecimal() and 1 <= int(text) <= len(pool):
             return [pool[int(text) - 1]]
-        ranked = [(relevance(key, a.title, a.alt, a.terms), a) for a in pool]
-        ranked.sort(key=lambda item: -item[0])
-        return [a for score, a in ranked if score]
+        else:
+            ranked = [(relevance(key, a.title, a.alt, a.terms), a) for a in pool]
+            ranked.sort(key=lambda item: -item[0])
+            matched = [a for score, a in ranked if score]
+        if self.sort_mode == "score" and not key:
+            matched.sort(key=lambda a: (-self._score_val(a), norm(a.title)))
+        elif self.sort_mode == "hd" and not key:
+            matched.sort(key=lambda a: (-self._res_val(a), norm(a.title)))
+        elif self.sort_mode == "new" and not key:
+            matched.sort(key=lambda a: (a.url not in self.new, norm(a.title)))
+        return matched
 
     def poll_usb(self, force=False):
         def scan():
             try:
                 return scan_usb(), ""
             except ERRORS:
-                return [], "USB taranamadı"
+                return [], self.t("usb_err")
 
         if force:
             self.scans = queue.Queue()
@@ -443,20 +474,22 @@ class Browser(Desk):
             self.drive = None
             self.buf = ""
             self.cursor = -1
-            self.note = "USB çıkarıldı. Lütfen tekrar hedef seç."
+            self.note = self.t("usb_removed")
         elif changed and self.ask_target:
             self.buf = ""
             self.cursor = -1
-            self.note = "USB listesi güncellendi. Hedefi kontrol et."
+            self.note = self.t("usb_updated")
         return changed or bool(self.chosen and self.ask_target and self.note)
 
     def target_view(self):
         total = total_size(self.chosen)
-        title = f"Nereye indirilsin?   /   {len(self.chosen)} video  ·  {total}"
+        title = f"{self.t('where_to_dl')} / {len(self.chosen)} {self.t('video_word')} · {total}"
         lines = [
             (
                 columns(
-                    "  1   Bilgisayar", size(free_bytes(self.root)) + " boş", self.width
+                    f"  1   {self.t('computer')}",
+                    f"{size(free_bytes(self.root))} {self.t('free')}",
+                    self.width,
                 ),
                 True,
             ),
@@ -464,22 +497,24 @@ class Browser(Desk):
         ]
         self.choices = {0: "1"}
         for n, drive in enumerate(self.drives, 2):
-            status = "Seçince bağlanır"
+            status = self.t("mount_on_select")
             if drive.boot:
-                status = "Kurulum belleği · kullanılamaz"
+                status = self.t("boot_usb")
             elif drive.readonly:
-                status = "Salt okunur"
+                status = self.t("readonly_usb")
             elif drive.mount:
                 try:
-                    status = size(shutil.disk_usage(drive.mount).free) + " boş"
+                    status = (
+                        f"{size(shutil.disk_usage(drive.mount).free)} {self.t('free')}"
+                    )
                 except OSError:
-                    status = "Erişim yok"
+                    status = self.t("no_access")
             enabled = not (drive.boot or drive.readonly)
             if enabled:
                 self.choices[len(lines)] = str(n)
             num = f"{n:3}" if enabled else "  ×"
             lines.append(
-                (columns(f"{num}   USB  ·  {drive.name}", status, self.width), enabled)
+                (columns(f"{num}   USB · {drive.name}", status, self.width), enabled)
             )
             lines.append(
                 (f"      {drive.fs.upper()}   {drive.mount or drive.device}", False)
@@ -487,10 +522,10 @@ class Browser(Desk):
         if not self.drives:
             lines += [
                 ("", False),
-                (self.usb_error or "  ○   USB bekleniyor…", False),
-                ("      Belleği takınca burada görünecek.", False),
+                (self.usb_error or ("  " + self.t("waiting_usb")), False),
+                ("      " + self.t("plug_usb"), False),
             ]
-        return title, lines, "↑ ↓ seç   Enter devam   Esc iptal", "Hedef numarası"
+        return title, lines, "", self.t("pick_target")
 
     def view(self):
         h, w = self.win.getmaxyx() if self.win else (26, 100)
@@ -500,8 +535,8 @@ class Browser(Desk):
         if self.chosen:
             if self.ask_target:
                 return self.target_view()
-            title = f"İndirme onayı   /   {self.anime.title}"
-            name = "USB  ·  " + self.drive.name if self.drive else "Bilgisayar"
+            title = f"{self.t('confirm_dl')} / {self.anime.title}"
+            name = f"USB · {self.drive.name}" if self.drive else self.t("computer")
             lines = [
                 (columns(name, total_size(self.chosen), self.width), True),
                 (str(self.folder), False),
@@ -510,9 +545,7 @@ class Browser(Desk):
             ranges, gaps = episode_info(self.files)
             lines.append(
                 (
-                    "Boş alan  "
-                    + size(free_bytes(self.folder))
-                    + "   •   Yalnızca açık klasör",
+                    f"{size(free_bytes(self.folder))} {self.t('free')} · {self.t('open_folder_only')}",
                     True,
                 )
             )
@@ -522,38 +555,32 @@ class Browser(Desk):
                 "fat32",
                 "msdos",
             ):
-                lines.append(("FAT32   •   Dosya başına 4 GiB altında olmalı", False))
-            lines.append(("Klasör bölüm aralığı  " + (ranges or "?"), False))
+                lines.append((self.t("fat32_warn"), False))
+            lines.append((f"{self.t('folder_range')}  {ranges or '?'}", False))
             if gaps:
-                lines.append(("Olası eksikler  " + gaps, True))
+                lines.append((f"{self.t('possible_gaps')}  {gaps}", True))
             if self.site in EXTRA:
                 lines.append((self.anime.state, True))
             if self.source[0] == "Google Drive":
-                lines.append(
-                    ("Drive büyük videoları virüs taramasından geçiremeyebilir.", False)
-                )
-            lines.append((f"Seçilen videolar  ·  {len(self.chosen)}", True))
+                lines.append((self.t("drive_scan_warn"), False))
+            lines.append((f"{self.t('selected_videos')} · {len(self.chosen)}", True))
             lines.extend((v.name.removeprefix("[Adonis] "), False) for v in self.chosen)
-            return title, lines, "Enter onayla   Esc hedefe dön", "Onayla"
+            return title, lines, "", self.t("review_queue")
         if self.mode == "catalog":
             found = self.results = self.matches()
-            title = f"{self.t('catalog_word')}   /   {len(found)} {self.t('entries')}"
+            title = f"{self.t('catalog_word')} / {len(found)} {self.t('entries')}"
             if self.english:
-                title = (
-                    ("EN altyazı" if self.lang == "tr" else "EN subs")
-                    + "  /  "
-                    + str(len(found))
-                )
+                title = f"{self.t('subs_en')} {self.t('sub_suffix')} / {len(found)}"
             elif self.width >= 66:
-                title += "     ·     " + self.t("site_res")
+                title += " · " + self.t("site_res")
             if self.only_stars:
-                title += "  ★"
+                title += " ★"
             if self.hd_only:
-                title += "  1080p+"
+                title += " 1080p+"
             if self.query:
-                title += "  ·  " + self.query
+                title += " · " + self.query
             if self.new:
-                title += f"   ★ {len(self.new)} güncelleme"
+                title += f" ★ {len(self.new)} {self.t('updates_word')}"
             lines = []
             if (
                 not self.win
@@ -566,7 +593,7 @@ class Browser(Desk):
                         quality_worker(a, q)
                         self.quality[a.url] = (q.get()[1], time.monotonic())
             if self.win:
-                self.limit = max(1, h - 12)
+                self.limit = max(1, h - 14)
                 if 0 <= self.cursor < len(found):
                     self.page = self.cursor // self.limit
                 self.page = min(self.page, max(0, (len(found) - 1) // self.limit))
@@ -577,37 +604,37 @@ class Browser(Desk):
                 mark = a.url in self.new or a.url in self.stars
                 num = self.buf if self.buf.isdecimal() and len(found) == 1 else i
                 left = (
-                    f"{num:>3}   "
+                    f"{num:>3}  "
                     + ("★ " if a.url in self.stars else "◆ " if mark else "")
                     + a.title
                 )
                 if a.url in self.groups_by_url:
-                    left = f"{i:>3}   ×{len(self.groups_by_url[a.url])}  " + series(
+                    left = f"{i:>3}  ×{len(self.groups_by_url[a.url])} " + series(
                         a.title
                     )
                 src = {
                     "adonis": "Adonis",
                     "depo": "Depo",
-                    "ia": "Arşiv" if self.lang == "tr" else "Archive",
+                    "ia": self.t("archive"),
                     "cinnet": "Cinnet",
                     "yandex": "Yandex",
                 }[provider(a)]
                 quality = self.tr_meta(self.quality_label(a))
-                label = a.sub + (" altyazı" if self.lang == "tr" else " subs")
+                label = f"{a.sub} {self.t('sub_suffix')}"
                 if a.state == "Altyazı belirsiz":
                     label += "?"
-                meta = f"{label:<11} {src:<7} {quality:>8}"
+                meta = f"{label:<11} {src:<7} {quality:>7}"
                 if self.width >= 87:
                     audio = a.genres.split(" · ")[-1] if a.sub == "EN" else a.count
-                    meta = f"{clip(audio, 12):>12}   " + meta
+                    meta = f"{clip(self.tr_meta(audio), 12):>12}  " + meta
                 lines.append((columns(left, meta, self.width), mark))
-            hint = "↑ ↓ seç   Enter aç / ilerle   ← → sayfa   liste tümü   yeni"
-            prompt = "Anime ara veya numara gir"
+            hint = ""
+            prompt = self.t("search_ph")
         elif self.mode == "sources":
             title = self.anime.title + (
-                "   /   Klasör seç"
+                f" / {self.t('select_folder')}"
                 if self.site == "depo" or self.sections
-                else "   /   Kaynak seç"
+                else f" / {self.t('choose_source')}"
             )
             lines = [
                 (
@@ -618,11 +645,11 @@ class Browser(Desk):
                 )
                 for i, (host, quality, _) in enumerate(self.options, 1)
             ]
-            hint = "↑ ↓ seç   Enter aç   veya kaynak numarasını yaz"
-            prompt = "Kaynak [1]"
+            hint = ""
+            prompt = self.t("choose_source")
         else:
             quality = resolution([self.source[1]] + [v.name for v in self.files])
-            title = f"{self.anime.title}   /   {len(self.files)} video  ·  {quality}  {self.source[0]}"
+            title = f"{self.anime.title} / {len(self.files)} {self.t('video_word')} · {quality} {self.source[0]}"
             lines = []
             for i, v in enumerate(self.files, 1):
                 short = v.name.removeprefix("[Adonis] ").removeprefix(
@@ -645,21 +672,21 @@ class Browser(Desk):
                     f"{quality}   {size(v.size)}" if self.width >= 52 else size(v.size)
                 )
                 lines.append((columns(left, right, self.width), marked))
-            hint = "↑ ↓ seç   indir 3   indir 1,4-6   indir hepsi   kaynak"
-            prompt = "Sıra veya hepsi" if self.picking else "Komut"
+            hint = ""
+            prompt = self.t("ep_tip")
             if self.new_files:
-                title = f"★ {len(self.new_files)} yeni  ·  " + title
+                title = f"★ {len(self.new_files)} {self.t('new')} · " + title
         self.choices = {i: str(i + 1) for i in range(len(lines))}
         if not lines and self.pending:
-            lines = [("  Liste hazırlanıyor…", True)]
+            lines = [("  " + self.t("loading"), True)]
         elif not lines and self.mode == "catalog":
-            empty = "Sonuç yok · Esc ile temizle"
+            empty = self.t("no_results")
             if self.only_stars:
-                empty = "Favori bulunamadı · F9 ile geri dön"
+                empty = self.t("no_favs")
             elif self.hd_only:
-                empty = "Bilinen 1080p+ etiketi yok · F4 ile tümünü göster"
+                empty = self.t("no_hd")
             elif self.query == "yeni":
-                empty = "Henüz güncelleme yok."
+                empty = self.t("no_new")
             lines = [("  " + empty, True)]
         return title, lines, hint, prompt
 
@@ -698,15 +725,11 @@ class Browser(Desk):
             self.anime.title + (" - " + self.section if self.section else "")
         )
 
-    def t(self, key):
-        return LANGS.get(self.lang, LANGS["tr"]).get(key, LANGS["tr"].get(key, key))
+    def t(self, key, **fmt):
+        return tr_text(self.lang, key, **fmt)
 
     def tr_meta(self, text):
-        if not text or self.lang == "tr":
-            return text
-        if text in META_TR and self.lang in META_TR[text]:
-            return META_TR[text][self.lang]
-        return text.replace("Bölüm", EP_WORD.get(self.lang, "Ep"))
+        return tr_meta(self.lang, text)
 
     def pick_language(self):
         if not self.win:
@@ -762,6 +785,8 @@ class Browser(Desk):
             elif k in ("\n", "\r", curses.KEY_ENTER):
                 code, label = LANG_ORDER[idx]
                 self.lang = code
+                self.cfg["lang"] = code
+                cfg_mod.save(self.cfg)
                 try:
                     LANG_FILE.parent.mkdir(parents=True, exist_ok=True)
                     LANG_FILE.write_text(code, encoding="utf-8")
@@ -855,9 +880,7 @@ class Browser(Desk):
                 found = self.matches()
                 if not found:
                     self.note = (
-                        "Henüz güncelleme yok."
-                        if key == "yeni"
-                        else "Eşleşme bulunamadı."
+                        self.t("no_new") if key == "yeni" else self.t("no_match")
                     )
                     self.query = old
                     return
@@ -884,7 +907,7 @@ class Browser(Desk):
                 return
             if self.site == "depo":
                 self.trail.append(self.source)
-                if option[0] == "Klasör":
+                if option[0] in ("Klasör", self.t("folder_label")):
                     self.switch("sources", option)
                     return
             self.source = option
@@ -952,13 +975,39 @@ class Browser(Desk):
         if k in (curses.KEY_F11, "\x04"):
             self.panel("" if self.overlay == "queue" else "queue")
             return
+        if k == "\x10" and not self.overlay:
+            self.open_settings()
+            return
         if self.overlay:
             return self.overlay_key(k)
         if self.mode == "catalog" and k in (
+            curses.KEY_F2,
+            "\x13",
+            curses.KEY_F12,
             curses.KEY_F4,
             curses.KEY_F8,
             curses.KEY_F9,
         ):
+            if k == curses.KEY_F2:
+                idx = SUB_FILTERS.index(self.sub_filter)
+                self.sub_filter = SUB_FILTERS[(idx + 1) % len(SUB_FILTERS)]
+                self.group = ""
+                self.cursor = -1
+                self.page = 0
+                self.note = self.t(
+                    {"all": "subs_all", "tr": "subs_tr", "en": "subs_en"}[
+                        self.sub_filter
+                    ]
+                )
+                return
+            if k in ("\x13", curses.KEY_F12):
+                idx = SORT_MODES.index(self.sort_mode)
+                self.sort_mode = SORT_MODES[(idx + 1) % len(SORT_MODES)]
+                self.group = ""
+                self.cursor = -1
+                self.page = 0
+                self.note = f"{self.t('sort_label')}: {self.t('sort_' + self.sort_mode)}"
+                return
             if k == curses.KEY_F8:
                 if self.cursor not in self.choices:
                     return
@@ -1015,7 +1064,7 @@ class Browser(Desk):
                     "yeni",
                 ) and cmd not in ("<", ">"):
                     if self.cursor not in self.choices:
-                        self.note = "Sonuç yok. Başka bir ad dene."
+                        self.note = self.t("no_match")
                         return
                     self.open_result()
                     return

@@ -7,14 +7,22 @@ import zipapp
 from pathlib import Path
 
 
+def _copy_pkg(src, dst):
+    dst.mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        if item.name == "__pycache__":
+            continue
+        if item.is_dir():
+            _copy_pkg(item, dst / item.name)
+        elif item.suffix in (".py", ".glsl"):
+            shutil.copyfile(item, dst / item.name)
+
+
 def build(target):
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(__file__).resolve().parents[1] / "animeterm"
         dst = Path(tmp) / "animeterm"
-        dst.mkdir()
-        shutil.copytree(src / "shaders", dst / "shaders")
-        for module in src.glob("*.py"):
-            shutil.copyfile(module, dst / module.name)
+        _copy_pkg(src, dst)
         zipapp.create_archive(
             tmp,
             target,

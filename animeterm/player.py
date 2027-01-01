@@ -5,11 +5,13 @@ import os
 import re
 import shutil
 import subprocess
-import sys
+import tempfile
 from importlib.resources import files
 from pathlib import Path
 
+from . import config as cfg_mod
 from .core import CACHE_DIR, EXT
+from .language import tr_text
 from .storage import scan_usb
 
 STAGES = (
@@ -19,6 +21,21 @@ STAGES = (
     "AutoDownscalePre_x2",
     "AutoDownscalePre_x4",
     "Upscale_CNN_x2_S",
+)
+LIGHT_STAGES = (
+    "Clamp_Highlights",
+    "Upscale_CNN_x2_S",
+)
+PROFILE_LEVELS = {
+    "off": (),
+    "light": LIGHT_STAGES,
+    "balanced": STAGES,
+    "high": STAGES,
+}
+HIGH_EXTRA = (
+    "scale=ewa_lanczossharp",
+    "cscale=ewa_lanczossharp",
+    "dscale=mitchell",
 )
 PROFILE = (
     "hwdec-codecs=all",
@@ -35,54 +52,83 @@ PROFILE = (
     "sub-ass-override=no",
 )
 
-TOGGLE = """local chain = mp.get_property_native('glsl-shaders') or {}
+
+def _toggle_lua(count, on_msg, off_msg, err_msg):
+    on_lit = json.dumps(on_msg, ensure_ascii=False)
+    off_lit = json.dumps(off_msg, ensure_ascii=False)
+    err_lit = json.dumps(err_msg, ensure_ascii=False)
+    return f"""local chain = mp.get_property_native('glsl-shaders') or {{}}
 local function toggle(on)
-    mp.set_property_native('glsl-shaders', on and chain or {})
-    local current = mp.get_property_native('glsl-shaders') or {}
-    local ok = #current == (on and 6 or 0)
+    mp.set_property_native('glsl-shaders', on and chain or {{}})
+    local current = mp.get_property_native('glsl-shaders') or {{}}
+    local ok = #current == (on and {count} or 0)
     if ok and on then
         for i, path in ipairs(chain) do
             if current[i] ~= path then ok = false end
         end
     end
-    mp.osd_message(ok and (on and '4K aktif' or '4K kapali') or 'Anime4K kontrol edilemedi', 3)
+    mp.osd_message(ok and (on and {on_lit} or {off_lit}) or {err_lit}, 3)
 end
 mp.add_forced_key_binding('F2','anime-terminal-on',function() toggle(true) end)
 mp.add_forced_key_binding('F3','anime-terminal-off',function() toggle(false) end)
 """
 
 
-def profile_args(root=None):
-    root = root or CACHE_DIR / "anime4k-v4"
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _install_atomic(root, name, data):
+    path = root / name
+    if path.is_symlink():
+        raise ValueError("Profil dosyası bir bağlantı.")
+    if not path.exists() or path.read_bytes() != data:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=root, prefix=".prof-", suffix=".tmp", delete=False
+        ) as tmp:
+            tmp_name = tmp.name
+            tmp.write(data)
+        os.replace(tmp_name, path)
+    return str(path.absolute())
 
-    def install(name, data):
-        path = root / name
-        if path.is_symlink():
-            raise ValueError("Profil dosyası bir bağlantı.")
-        if not path.exists() or path.read_bytes() != data:
-            tmp = path.with_suffix(".tmp")
-            with tmp.open("xb") as out:
-                out.write(data)
-            tmp.replace(path)
-        return str(path.absolute())
 
-    chain = []
-    for stage in STAGES:
-        name = "Anime4K_" + stage + ".glsl"
-        chain.append(
-            install(
-                name, files("animeterm").joinpath("shaders").joinpath(name).read_bytes()
-            )
-        )
-    script = install("anime_terminal.lua", TOGGLE.encode())
-    accel = "vaapi" if sys.platform.startswith("linux") else "auto-safe"
-    return [
-        "--hwdec=" + accel,
+def profile_args(root=None, *, level=None, hwdec=None, lang=None):
+    cfg = cfg_mod.load()
+    level = level if level is not None else cfg.get("anime4k", "balanced")
+    if level not in PROFILE_LEVELS:
+        level = "balanced"
+    hwdec = hwdec if hwdec is not None else cfg.get("hwdec", "auto-safe")
+    if hwdec not in cfg_mod.HWDEC_MODES:
+        hwdec = "auto-safe"
+    lang = lang if lang is not None else cfg.get("lang", "tr")
+
+    stages = PROFILE_LEVELS[level]
+    args = [
+        "--hwdec=" + hwdec,
         *["--" + v for v in PROFILE],
-        "--glsl-shaders=" + os.pathsep.join(chain),
-        "--script=" + script,
     ]
+    if level == "high":
+        args.extend("--" + v for v in HIGH_EXTRA)
+    if not stages:
+        return args
+
+    root = Path(root) if root is not None else CACHE_DIR / "anime4k-v4"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    chain = []
+    for stage in stages:
+        name = "Anime4K_" + stage + ".glsl"
+        data = files("animeterm").joinpath("shaders").joinpath(name).read_bytes()
+        chain.append(_install_atomic(root, name, data))
+    lua_src = _toggle_lua(
+        len(chain),
+        tr_text(lang, "osd_4k_on"),
+        tr_text(lang, "osd_4k_off"),
+        tr_text(lang, "osd_4k_err"),
+    )
+    script = _install_atomic(root, "anime_terminal.lua", lua_src.encode("utf-8"))
+    args.extend(
+        [
+            "--glsl-shaders=" + os.pathsep.join(chain),
+            "--script=" + script,
+        ]
+    )
+    return args
 
 
 def play(path, enhance=True, *, following=(), watch=None):
@@ -91,7 +137,13 @@ def play(path, enhance=True, *, following=(), watch=None):
         raise ValueError("mpv bulunamadı. mpv kurup PATH'e ekle.")
     if path.is_symlink() or not path.is_file() or path.suffix.lower() not in EXT:
         raise ValueError("Video bulunamadı. USB bağlantısını kontrol et.")
-    args = profile_args() if enhance else []
+    cfg = cfg_mod.load()
+    level = cfg.get("anime4k", "balanced")
+    args = (
+        profile_args(level=level, hwdec=cfg.get("hwdec"), lang=cfg.get("lang"))
+        if enhance and level != "off"
+        else []
+    )
     env = None
     manifest = None
     if watch:
@@ -103,7 +155,9 @@ def play(path, enhance=True, *, following=(), watch=None):
             and not p.is_symlink()
             and p.is_file()
         ]
-        opts, manifest = watch.prepare(paths)
+        opts, manifest = watch.prepare(
+            paths, save_err=tr_text(cfg.get("lang", "tr"), "osd_save_err")
+        )
         args.extend(opts)
         env = dict(os.environ, ANIME_TERMINAL_SESSION=str(manifest.absolute()))
     try:

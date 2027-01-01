@@ -1,10 +1,50 @@
-"""Shared layout for the catalog, episode picker and transfer desk."""
+"""Modern rounded-box TUI layout for catalog, episodes, queue, library, and settings."""
 
 import curses
 
 from .core import SITES, cellwidth, clip, columns, provider, size
 from .discovery import hints
 from .media import episode_info
+
+# Theme occupies color pairs 1..22. Dynamic cover half-block pairs safely use 32..250.
+COVER_PAIR_MIN = 32
+
+
+def _alloc_cover_pair(state, fg, bg):
+    """Allocate a dynamic (fg, bg) color pair without colliding with theme pairs."""
+    max_pair = min(curses.COLOR_PAIRS - 1, 250)
+    if max_pair < COVER_PAIR_MIN + 8:
+        return None
+    cache = state.setdefault("_cover_pairs", {})
+    key = (fg, bg)
+    if key in cache:
+        return cache[key]
+    nxt = state.get("_cover_next_pair", COVER_PAIR_MIN)
+    if nxt > max_pair:
+        # Reset ring buffer cleanly on image change to prevent unbounded growth.
+        cache.clear()
+        nxt = COVER_PAIR_MIN
+    try:
+        curses.init_pair(nxt, fg, bg)
+    except curses.error:
+        return None
+    cache[key] = nxt
+    state["_cover_next_pair"] = nxt + 1
+    return nxt
+
+
+def _render_halfblock_cover(put, pixels, top, x_start, max_y, win_state):
+    """Render (top_color, bottom_color) rows using Unicode upper half block ``▀``."""
+    for row in pixels:
+        if top >= max_y:
+            break
+        for j, (fg, bg) in enumerate(row):
+            pair = _alloc_cover_pair(win_state, fg, bg)
+            if pair is None:
+                return top
+            put(top, x_start + j, "▀", pair)
+        top += 1
+    return top
 
 
 def draw(self, title, lines, unused, prompt):
@@ -17,31 +57,48 @@ def draw(self, title, lines, unused, prompt):
     episodes = not layer and self.mode == "episodes" and not self.chosen
     panel = w >= 106 and not layer and not self.chosen
     edge = w - 35 if panel else w - 2
+    list_w = edge - 1
+
+    def style(c=7, b=False):
+        if not self.colors:
+            attr = curses.A_REVERSE if c in (3, 4, 12, 13, 19, 21) else 0
+        else:
+            attr = curses.color_pair(c)
+        return attr | (curses.A_BOLD if b else 0)
 
     def put(y, x, text, c=7, b=False):
         if not 0 <= y < h or not 0 <= x < w - 1:
             return
-        attr = (
-            curses.color_pair(c)
-            if self.colors
-            else (curses.A_REVERSE if c in (3, 4, 12, 13, 19) else 0)
-        )
         try:
-            win.addstr(
-                y, x, clip(str(text), w - x - 1), attr | (curses.A_BOLD if b else 0)
-            )
+            win.addstr(y, x, clip(str(text), w - x - 1), style(c, b))
         except curses.error:
             pass
 
     def band(y, x, width, text, c, b=False):
+        if width < 1:
+            return
         txt = clip(text, width)
-        put(y, x, txt + " " * (width - cellwidth(txt)), c, b)
+        put(y, x, txt + " " * max(0, width - cellwidth(txt)), c, b)
+
+    def box(y, x, bh, bw, label="", color=5):
+        if bh < 2 or bw < 2 or y < 0 or x < 0 or y + bh > h or x + bw > w:
+            return
+        put(y, x, "╭" + ("─" * (bw - 2)) + "╮", color)
+        if label and bw > cellwidth(label) + 4:
+            put(y, x + 2, " " + label + " ", 1, True)
+        for ry in range(y + 1, y + bh - 1):
+            put(ry, x, "│", color)
+            put(ry, x + bw - 1, "│", color)
+        put(y + bh - 1, x, "╰" + ("─" * (bw - 2)) + "╯", color)
 
     if h < 16 or w < 48:
         put(0, 0, "En az 48 × 16 / Resize window", 6)
         win.refresh()
         return
-    self.limit = h - 12
+
+    # Layout heights: top bar (3) + search/status box (3) + list box (h-10) + bottom bar (4)
+    list_h = max(4, h - 10)
+    self.limit = max(1, list_h - 4)
     self.pages = max(1, (len(lines) + self.limit - 1) // self.limit)
     if self.choices and self.cursor not in self.choices:
         self.cursor = next(
@@ -52,249 +109,258 @@ def draw(self, title, lines, unused, prompt):
         self.page = self.cursor // self.limit
     self.page = max(0, min(self.page, self.pages - 1))
     start = self.page * self.limit
-    tr = self.lang == "tr"
-    loc = lambda a, b: a if tr else b
+
     current = (
         self.results[self.cursor]
         if catalog and 0 <= self.cursor < len(self.results)
         else self.anime
     )
+
+    # Top rounded header bar (y = 0..2)
+    box(0, 1, 3, w - 2, "", 5)
+    put(1, 3, "anime-terminal", 15, True)
+    sub_filter = getattr(self, "sub_filter", "all")
+    if sub_filter == "all" and self.english:
+        sub_filter = "en"
+    badge_key = {"tr": "subs_tr", "en": "subs_en"}.get(sub_filter, "subs_all")
+    badge = self.t(badge_key)
+    bx = 19
+    put(1, bx, f"[{badge}]", 19, True)
+    bx += cellwidth(badge) + 3
+    sort_mode = getattr(self, "sort_mode", "default")
+    if catalog and sort_mode != "default" and w >= 88:
+        slabel = self.t("sort_" + sort_mode)
+        put(1, bx, slabel, 16, True)
+        bx += cellwidth(slabel) + 2
+    progress = self.t("refreshing") if self.pending else self.checked
+    if w >= 92 and progress:
+        put(1, bx, progress, 8)
+    active = sum(r["state"] in ("active", "waiting") for r in self.jobs_list)
+    usb = (
+        self.usb_error
+        or (f"USB {len(self.drives)}" if self.drives else self.t("usb_none"))
+    )
+    usb_txt = clip(usb, 18)
+    ux = max(2, w - 3 - cellwidth(usb_txt))
+    put(1, ux, usb_txt, 18 if self.drives else 8, bool(self.drives))
+    qtag = f"{self.t('queue')} {active}"
+    qx = ux - cellwidth(qtag) - 3
+    if qx > bx:
+        put(1, qx, qtag, 16, True)
+        self.hits.append((1, qx, qx + cellwidth(qtag) + 1, curses.KEY_F11))
+
+    # Headline & contextual tip
     if layer:
         headline = title
         tip = prompt
     elif self.chosen:
         headline = title
         tip = (
-            loc("Hedefi seç ve Enter'a bas", "Choose a destination")
-            if self.ask_target
-            else loc(
-                "Son kontrol   •   Enter ile kuyruğa ekle",
-                "Review   •   Enter to queue",
-            )
+            self.t("choose_dest") if self.ask_target else self.t("review_queue")
         )
     elif catalog:
-        headline = title
+        headline = (
+            f"{self.group_count} {self.t('titles')} · {self.record_count} {self.t('records')}"
+        )
+        if self.group:
+            headline = f"{self.t('versions')} / {self.group}"
+        if self.only_stars:
+            headline += " ★"
+        if self.hd_only:
+            headline += " 1080p+"
         tip = self.t("search_ph")
     elif episodes:
         headline = title
         tip = (
-            (
-                loc("Seçili", "Selected")
-                + f"  {len(self.marked)}  ·  "
-                + size(sum(v.size for v in self.files if v.name in self.marked))
-            )
+            f"{self.t('selected')} {len(self.marked)} · "
+            f"{size(sum(v.size for v in self.files if v.name in self.marked))}"
             if self.marked
-            else loc(
-                "Tek bölüm için Enter   ·   Birkaç bölüm için Boşluk",
-                "Enter for one   ·   Space to select several",
-            )
+            else self.t("ep_tip")
         )
     else:
         headline = title
-        tip = loc("Bir kaynak veya klasör seç", "Choose a source or folder")
-    active = sum(r["state"] in ("active", "waiting") for r in self.jobs_list)
-    usb = "USB " + str(len(self.drives)) if self.drives else self.t("usb_none")
-    badge = "TR+EN" if not self.english else "EN"
-    band(0, 1, w - 2, "", 14)
-    put(0, 1, "  ◢ ANIME  ", 3, True)
-    put(0, 13, " " + badge + " ", 19, True)
+        tip = self.t("choose_source")
 
-    progress = self.t("refreshing") if self.pending else self.checked
-    if w >= 75:
-        put(0, 22, progress, 8)
-    put(0, w - 14, clip(usb, 12), 18, True)
-    tag = loc("Kuyruk", "Queue") + f" {active}"
-    put(0, w - 30, tag, 16, True)
-    self.hits.append((0, w - 30, w - 15, curses.KEY_F11))
-    if catalog:
-        headline = (
-            f"{self.group_count} "
-            + loc("başlık", "titles")
-            + f"   ·   {self.record_count} "
-            + loc("kayıt", "records")
-        )
-        if self.group:
-            headline = loc("Sürümler", "Versions") + "   /   " + self.group
-    if catalog and self.only_stars:
-        headline += "  ★"
-    if catalog and self.hd_only:
-        headline += "  1080p+"
-    put(2, 2, columns(headline, f"{self.page + 1} / {self.pages}", edge - 3), 1, True)
+    # Search / Status rounded box (y = 3..5)
+    note = self.note or self.problem
+    if layer:
+        note = self.overlay_note
+    box_label = self.t("search") if catalog else self.t("status")
+    box(3, 1, 3, list_w, box_label, 5)
     focus = None
+    inner_top_w = list_w - 4
     if catalog:
-        band(3, 2, edge - 3, "", 10)
-        tag = " " + self.t("search") + " "
-        put(3, 2, tag, 13, True)
-        x = 3 + cellwidth(tag)
-        shown = clip(self.buf, edge - x - 3)
+        shown = clip(self.buf, max(1, inner_top_w - 2))
         if not self.buf:
-            put(3, x, clip(tip, edge - x - 2), 11)
+            put(4, 3, clip(tip, inner_top_w), 11)
         else:
             if current and current.title.lower().startswith(self.buf.lower()):
                 put(
+                    4,
                     3,
-                    x,
-                    clip(self.buf + current.title[len(self.buf) :], edge - x - 2),
+                    clip(self.buf + current.title[len(self.buf) :], inner_top_w),
                     11,
                 )
-            put(3, x, shown, 10, True)
-        focus = (3, x + cellwidth(shown))
+            put(4, 3, shown, 7, True)
+        focus = (4, 3 + cellwidth(shown))
+        # Display transient notification right-aligned inside Search box (never hides bottom bar)
+        if note and inner_top_w > cellwidth(shown) + 14:
+            max_note = inner_top_w - cellwidth(shown) - 3
+            ntxt = clip(note, max_note)
+            put(4, list_w - 2 - cellwidth(ntxt), ntxt, 6, True)
     else:
-        band(
-            3,
-            2,
-            edge - 3,
-            "  " + (self.buf if self.buf and not layer else tip),
-            10,
-            True,
-        )
+        msg = self.buf if self.buf and not layer else (note or tip)
+        put(4, 3, clip(msg, inner_top_w), 6 if (note and not self.buf and not layer) else 7, True)
+
+    # List rounded box (y = 6..6+list_h-1)
+    box(6, 1, list_h, list_w, "", 5)
+    inner_w = list_w - 4
+    hdr_left = headline
+    page_str = f"{self.page + 1}/{self.pages}"
     if catalog:
-        rhs = loc("Altyazı     Kaynak     Video", "Subs        Source     Video")
-        label = columns(self.t("title_col"), rhs, edge - 7)
+        rhs = f"{self.t('subs_col'):<9} {self.t('source_col'):<7} {self.t('video_col'):>7}"
+        col_hdr = columns(f"{self.t('title_col')}  ({page_str})", rhs, inner_w)
     elif episodes:
-        label = columns(
-            self.t("episodes"), loc("Video    Boyut", "Video    Size"), edge - 7
+        col_hdr = columns(
+            f"{self.t('episodes')}  ({page_str})",
+            f"{self.t('video_col')}   {self.t('size_col')}",
+            inner_w,
+        )
+    elif layer == "library":
+        col_hdr = columns(
+            f"{self.t('episode') if self.open_folder else self.t('folder')}  ({page_str})",
+            self.t("progress_col"),
+            inner_w,
         )
     else:
-        label = loc("Seçenekler", "Options") if not layer else " "
-        if layer == "library":
-            label = columns(
-                loc("Bölüm", "Episode")
-                if self.open_folder
-                else loc("Klasör", "Folder"),
-                loc("İzleme durumu", "Progress"),
-                edge - 7,
-            )
-    put(5, 4, label, 8, True)
-    put(6, 2, "─" * (edge - 3), 5)
+        col_hdr = columns(hdr_left, page_str, inner_w)
+    put(7, 3, clip(col_hdr, inner_w), 8, True)
+    put(8, 2, "─" * (list_w - 2), 5)
+
     for i, (text, marked) in enumerate(lines[start : start + self.limit]):
         index = start + i
-        y = 7 + i
+        y = 9 + i
+        if y >= 6 + list_h - 1:
+            break
         selected = index == self.cursor and index in self.choices
         if index in self.choices:
-            self.hits.append((y, 1, edge, ("row", index)))
+            self.hits.append((y, 2, list_w, ("row", index)))
         if selected:
-            band(y, 2, edge - 3, " ▸ " + text, 4, True)
+            band(y, 2, list_w - 2, "▸ " + text, 4, True)
         else:
             put(
                 y,
-                5,
-                clip(text, edge - 6),
+                3,
+                clip(text, inner_w),
                 2 if marked else 7 if i % 2 == 0 else 20,
                 marked,
             )
-    if panel:
-        x = edge + 2
-        for y in range(2, h - 5):
-            band(y, x, 31, "", 14)
-        top = 3
 
-        def info(text, c=14):
+    # Right Details rounded card (y = 3..h-5)
+    if panel:
+        px = edge + 1
+        pw = w - px - 1
+        ph = h - 7
+        box(3, px, ph, pw, self.t("details"), 5)
+        top = 5
+        max_y = 3 + ph - 1
+        dwidth = pw - 4
+
+        def info(text, c=7, b=False):
             nonlocal top
-            if top < h - 5:
-                put(top, x + 2, clip(text, 27), c, True)
+            if top < max_y:
+                put(top, px + 2, clip(text, dwidth), c, b)
             top += 1
 
-        info("◆  " + self.t("details"), 18)
+        def kv(k, v, vc=7):
+            nonlocal top
+            if top < max_y:
+                put(top, px + 2, clip(k, 10).ljust(10), 8)
+                put(top, px + 12, clip(v, max(1, dwidth - 10)), vc)
+            top += 1
+
         if current and (not catalog or self.choices):
-            pixels = self.covers.preview(current) if catalog and h >= 36 else None
-            if (
-                pixels
-                and self.colors
-                and curses.COLORS >= 256
-                and curses.COLOR_PAIRS >= 248
-            ):
-                for row in pixels:
-                    for j, color in enumerate(row):
-                        pair = color + 16
-                        curses.init_pair(pair, color, 235)
-                        put(top, x + 7 + j, "█", pair)
-                    top += 1
-            info(current.title)
+            # Half-block 2x vertical resolution cover preview when space allows
+            pixels = (
+                self.covers.preview(current)
+                if catalog and h >= 32 and pw >= 28
+                else None
+            )
+            if pixels and self.colors and curses.COLORS >= 256:
+                state = self.__dict__
+                cx = px + max(2, (pw - len(pixels[0])) // 2)
+                top = _render_halfblock_cover(put, pixels, top, cx, max_y - 4, state)
+                top += 1
+
+            info(current.title, 7, True)
             if current.alt:
                 info(current.alt, 8)
-            info(SITES[provider(current)], 16)
-            info(
-                current.sub + loc(" altyazı · kaynak etiketi", " subs · source label"),
-                18,
-            )
+            top += 1
+            kv(self.t("source_col"), SITES[provider(current)], 16)
+            kv(self.t("subs_col"), f"{current.sub} · {self.t('source_label')}", 18)
             if current.state:
-                info(current.state, 18)
+                kv(self.t("state"), current.state, 18)
             if current.url in self.checked_at:
-                info(loc("Kontrol ", "Checked ") + self.checked_at[current.url], 8)
+                kv(self.t("checked").strip(), self.checked_at[current.url], 8)
             if catalog:
                 if current.score:
-                    info("★ " + current.score + "   " + current.count, 16)
+                    kv(self.t("score"), current.score, 16)
+                if current.count:
+                    kv(self.t("episodes"), current.count, 7)
                 if current.genres:
-                    info(current.genres, 15)
+                    kv(self.t("type"), current.genres, 15)
                 q = self.quality_label(current)
-                info(
-                    loc("Kaynak ", "Source ") + q
+                qlbl = (
+                    self.t("source_prefix").strip()
                     if current.url in self.quality and self.quality[current.url][0] == q
-                    else loc("Etiket ", "Label ") + q,
-                    8,
+                    else self.t("label_prefix").strip()
                 )
+                kv(qlbl, q, 18 if "1080" in q or "2160" in q else 8)
+                # Optional AniList enriched metadata
+                anilist = getattr(self, "anilist", None)
+                meta = anilist.get_cached(current.title) if anilist else None
+                if meta:
+                    top += 1
+                    info(self.t("anilist_lbl"), 15, True)
+                    if meta.get("score"):
+                        kv(self.t("score"), meta["score"], 16)
+                    if meta.get("genres"):
+                        info(", ".join(meta["genres"][:3]), 8)
                 if (
                     current.url in self.quality
                     and self.quality[current.url][0] == "Okunamadı"
                 ):
-                    info(loc("Erişilemedi", "Unavailable"), 16)
+                    info(self.t("unavailable"), 6)
                 if self.groups_by_url.get(current.url):
-                    info(loc("Enter → Sürümler", "Enter → Versions"), 18)
+                    info(self.t("enter_versions"), 18, True)
             elif episodes and self.files:
                 v = self.files[self.cursor]
-                info(v.name.rsplit(".", 1)[-1].upper() + "   " + size(v.size), 16)
-                info(loc("Ad etiketi ", "Filename ") + hints(v.name), 15)
+                kv(self.t("video_col"), f"{v.name.rsplit('.', 1)[-1].upper()} · {size(v.size)}", 16)
+                kv(self.t("filename_prefix").strip(), hints(v.name), 15)
                 ranges, gaps = episode_info(self.files)
                 if ranges:
-                    info(ranges, 8)
+                    kv(self.t("episodes"), ranges, 8)
                 if gaps:
-                    info(loc("Eksik? ", "Gaps? ") + gaps, 16)
-    put(h - 5, 2, "─" * (w - 4), 5)
-    note = self.note or self.problem
-    if layer:
-        note = self.overlay_note
-    if not note and episodes and self.files:
-        note = self.files[self.cursor].name
-    if not note and catalog and self.group:
-        note = current.title if current else ""
-    if not note and catalog and current and self.choices:
-        note = (
-            loc("Adını yaz veya ↑ ↓ ile seç", "Type or select with ↑ ↓")
-            + "   ·   "
-            + current.title
-            + "   ·   "
-            + SITES[provider(current)]
-        )
-        if current.url in self.groups_by_url:
-            note = (
-                loc("Enter ile sürümleri karşılaştır", "Enter to compare versions")
-                + "   ·   "
-                + current.title
-            )
-    if not note and not layer and self.mode == "sources" and self.choices:
-        note = self.options[self.cursor][1]
-    if not note and self.chosen and not layer and not self.ask_target:
-        note = str(self.folder)
-    if not note and self.chosen and not layer:
-        note = loc("Esc ile geri dön", "Esc to go back")
-    put(h - 4, 2, clip(note, w - 5), 6 if self.problem or self.note else 8)
-    for j, row in enumerate(self.buttons()):
-        x = 2
+                    kv(self.t("gaps_prefix").strip(), gaps, 16)
+
+    # Bottom rounded shortcut bar (y = h-4..h-1, 2 rows — ALWAYS visible, never hidden by note!)
+    box(h - 4, 1, 4, w - 2, "", 5)
+    for j, row in enumerate(self.shortcuts_rows() if hasattr(self, "shortcuts_rows") else self.buttons()):
+        x = 3
+        y = h - 3 + j
         for i, (key, desc, action) in enumerate(row):
-            n = cellwidth(key) + cellwidth(desc) + 3
+            n = cellwidth(key) + cellwidth(desc) + 2
             if x + n > w - 2:
                 break
-            put(
-                h - 3 + 2 * j,
-                x,
-                " " + key + " ",
-                (19 if i == 0 else 21 if i == 1 else 12) if j == 0 else 13,
-                True,
-            )
-            put(h - 3 + 2 * j, x + cellwidth(key) + 3, desc, 7, True)
-            self.hits.append((h - 3 + 2 * j, x, x + n, action))
+            if i > 0:
+                put(y, x, "│", 5)
+                x += 2
+            kc = 19 if (j == 0 and i == 0) else (21 if (j == 0 and i == 1) else (15 if j == 0 else 18))
+            put(y, x, key, kc, True)
+            put(y, x + cellwidth(key) + 1, desc, 8)
+            self.hits.append((y, x, x + n + 1, action))
             x += n + 2
+
     try:
         curses.curs_set(1 if focus else 0)
         if focus:

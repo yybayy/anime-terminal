@@ -1,10 +1,12 @@
 import curses as c
 import queue
+import shutil
 import threading
 
 from .core import ERRORS, clean, columns, error, size
-from .media import episode_number
+from .media import episode_number, inspect_file
 from .player import library, play
+from .subtitles import attach_folder_subs
 from .watch import Watch, clock
 
 
@@ -17,6 +19,7 @@ class Shelf:
         self.shelf_items = []
         self.shelf_queue = None
         self.open_folder = None
+        self.confirm_delete = None
         self.load_library()
 
     def load_library(self):
@@ -46,10 +49,11 @@ class Shelf:
         changed = self.watch.refresh()
         if changed and self.open_folder and self.player is not None:
             # Follow autoplay unless the user is browsing a different selection.
-            selected = self.shelf[self.open_folder][self.cursor]
-            if selected == getattr(self, "playing_path", None):
-                self.cursor = self.preferred()
-                self.playing_path = self.shelf[self.open_folder][self.cursor]
+            if self.shelf_items and 0 <= self.cursor < len(self.shelf_items):
+                selected = self.shelf[self.open_folder][self.cursor]
+                if selected == getattr(self, "playing_path", None):
+                    self.cursor = self.preferred()
+                    self.playing_path = self.shelf[self.open_folder][self.cursor]
 
         if self.shelf_queue and not self.shelf_queue.empty():
             self.shelf, self.overlay_note = self.shelf_queue.get()
@@ -61,47 +65,39 @@ class Shelf:
             return True
         if self.player is not None and self.player.poll() is not None:
             self.overlay_note = (
-                "mpv oynatamadı. V ile normal profili dene."
-                if self.player.returncode
-                else ""
+                self.t("mpv_failed_err") if self.player.returncode else ""
             )
             self.player = None
             return True
         return changed
 
     def shelf_view(self):
-        tr = self.lang == "tr"
         self.shelf_tick()
         self.shelf_items = list(
             self.shelf[self.open_folder] if self.open_folder else self.shelf
         )
         width = self.win.getmaxyx()[1] - 8
-        title = "Kitaplık" if tr else "Library"
-        tip = (
-            "Klasör seç  •  Enter ile bölümleri gör"
-            if tr
-            else "Select a folder  •  Enter to view episodes"
-        )
+        title = self.t("library")
+        tip = self.t("lib_hint")
         if self.open_folder:
             videos = self.shelf[self.open_folder]
             _, count = self.watch.summary(videos)
-            title = f"✓ {count}/{len(videos)}   /   " + clean(self.open_folder.name)
-            state = self.watch.get(videos[self.cursor])
-            if state.pos:
-                tip = ("Devam et" if tr else "Resume") + "   " + clock(state.pos)
-            elif state.done:
-                tip = "Tekrar izle" if tr else "Replay"
+            title = f"✓ {count}/{len(videos)} / " + clean(self.open_folder.name)
+            idx = max(0, min(self.cursor, len(videos) - 1)) if videos else 0
+            state = self.watch.get(videos[idx]) if videos else None
+            if state and state.pos:
+                tip = f"{self.t('resume')} {clock(state.pos)}"
+            elif state and state.done:
+                tip = self.t("replay")
             else:
-                tip = "Oynat" if tr else "Play"
+                tip = self.t("play")
             tip += (
-                "   •   "
-                + ("Otomatik geçiş" if tr else "Autoplay")
-                + "   •   "
-                + ("Anime4K  F2 / F3" if self.enhance else "mpv")
+                f" · {self.t('autoplay')} · "
+                + ("Anime4K F2/F3" if self.enhance else "mpv")
             )
         lines = []
         height = self.win.getmaxyx()[0]
-        limit = max(1, height - 12)
+        limit = max(1, height - 14)
         for i, path in enumerate(self.shelf_items):
             self.choices[i] = str(i)
             if i // limit != max(self.cursor, 0) // limit:
@@ -119,21 +115,22 @@ class Shelf:
                         " / " + clock(progress.duration) if progress.duration else ""
                     )
                 elif progress.done:
-                    right = "İzlendi" if tr else "Watched"
+                    right = self.t("watched")
             else:
                 videos = self.shelf[path]
                 index, count = self.watch.summary(videos)
                 progress = self.watch.get(videos[index])
                 right = f"✓ {count}/{len(videos)}"
                 if count == len(videos) and not progress.pos:
-                    right = ("Bitti   " if tr else "Done   ") + right
+                    right = f"{self.t('done')}   {right}"
                 elif progress.order or count:
                     episode = episode_number(videos[index].name)
-                    label = f"{index + 1}. video" if tr else f"Video {index + 1}"
+                    label = f"{self.t('video_word')} {index + 1}"
                     if episode:
                         season, num = episode
-                        label = (f"S{season} " if season else "") + (
-                            f"Bölüm {num}" if tr else f"Ep {num}"
+                        label = (
+                            (f"S{season} " if season else "")
+                            + f"{self.t('ep_short')} {num}"
                         )
                     right = (
                         label
@@ -153,19 +150,15 @@ class Shelf:
                 )
             )
         if not lines:
-            message = (
-                ("Klasörler taranıyor…" if tr else "Scanning…")
-                if self.shelf_queue
-                else (
-                    "Video yok. USB bağla ve F5 ile yenile."
-                    if tr
-                    else "No videos. Connect a drive and press F5."
-                )
-            )
+            message = self.t("scanning") if self.shelf_queue else self.t("no_videos")
             lines = [(message, True), (clean(self.root), False)]
         else:
             self.cursor = max(0, min(self.cursor, len(lines) - 1))
-            if not self.overlay_note or self.overlay_note == getattr(
+            if getattr(self, "confirm_delete", None) is not None:
+                self.overlay_note = self.t(
+                    "confirm_del", name=self.confirm_delete.name
+                )
+            elif not self.overlay_note or self.overlay_note == getattr(
                 self, "shelf_hint", None
             ):
                 self.shelf_hint = clean(self.shelf_items[self.cursor])
@@ -173,6 +166,26 @@ class Shelf:
         return title, lines, "", tip
 
     def shelf_key(self, k):
+        confirm = getattr(self, "confirm_delete", None)
+        if confirm is not None:
+            self.confirm_delete = None
+            if k in ("x", "X", "y", "Y", "\n", "\r", c.KEY_ENTER):
+                try:
+                    if not confirm.is_symlink():
+                        if confirm.is_dir():
+                            shutil.rmtree(confirm)
+                        elif confirm.is_file():
+                            confirm.unlink()
+                    self.overlay_note = self.t("deleted", name=confirm.name)
+                    if self.open_folder == confirm:
+                        self.open_folder = None
+                    self.load_library()
+                except ERRORS as exc:
+                    self.overlay_note = error(exc)
+            else:
+                self.overlay_note = ""
+            return
+
         self.overlay_note = ""
         if k == "\x1b" and self.open_folder:
             self.cursor = list(self.shelf).index(self.open_folder)
@@ -198,6 +211,45 @@ class Shelf:
                     self.cursor
                     + delta * (1 if k in (c.KEY_UP, c.KEY_DOWN) else self.limit)
                 ) % len(self.shelf_items)
+            elif k in ("o", "O"):
+                path = self.shelf_items[self.cursor]
+                target = path if path.is_dir() else path.parent
+                self.open_in_file_manager(target)
+            elif k in ("x", "X"):
+                self.confirm_delete = self.shelf_items[self.cursor]
+                self.overlay_note = self.t(
+                    "confirm_del", name=self.confirm_delete.name
+                )
+            elif k in ("i", "I") and self.open_folder:
+                path = self.shelf_items[self.cursor]
+                try:
+                    self.details = inspect_file(path, lang=self.lang)
+                except ERRORS as exc:
+                    self.details = [error(exc)]
+                self.inspect_return = "library"
+                self.panel("inspect")
+            elif k in ("m", "M") and self.open_folder:
+                path = self.shelf_items[self.cursor]
+                cur = self.watch.get(path)
+                self.watch.set_done(path, not cur.done)
+            elif k in ("r", "R") and self.open_folder:
+                path = self.shelf_items[self.cursor]
+                self.watch.reset(path)
+            elif k in ("s", "S"):
+                folder = (
+                    self.open_folder
+                    if self.open_folder
+                    else self.shelf_items[self.cursor]
+                )
+                try:
+                    attached = attach_folder_subs(folder, lang_tag="tr")
+                    self.overlay_note = (
+                        self.t("subs_attached", count=len(attached))
+                        if attached
+                        else self.t("subs_none")
+                    )
+                except ERRORS as exc:
+                    self.overlay_note = error(exc)
             elif k in ("\n", "\r", c.KEY_ENTER):
                 path = self.shelf_items[self.cursor]
                 if not self.open_folder:
@@ -207,7 +259,7 @@ class Shelf:
                 else:
                     try:
                         if self.player and self.player.poll() is None:
-                            self.overlay_note = "mpv açık. Önce mevcut videoyu kapat."
+                            self.overlay_note = self.t("mpv_open_err")
                             return
                         self.player = play(
                             path,

@@ -1,4 +1,4 @@
-"""Conservative grouping: never merge titles by fuzzy score."""
+"""Conservative grouping, media filename hints, and half-block cover previews."""
 
 import io
 import re
@@ -7,6 +7,12 @@ import time
 from functools import lru_cache
 
 from .core import get, provider
+
+COVER_HOSTS = (
+    "https://i0.wp.com/adonisfansub.com/",
+    "https://adonisfansub.com/wp-content/",
+    "https://s4.anilist.co/",
+)
 
 
 @lru_cache(maxsize=4096)
@@ -48,6 +54,30 @@ def hints(name):
     )
 
 
+def rgb_to_xterm256(r, g, b):
+    """Map an RGB triplet to the nearest xterm 256-color palette index."""
+    return 16 + sum(round(c / 51) * w for c, w in zip((r, g, b), (36, 6, 1)))
+
+
+def image_to_halfblocks(im, width=24, height=16):
+    """Convert a PIL image to rows of (top_color, bottom_color) tuples.
+
+    Each terminal row renders 2 vertical pixels using Unicode upper half block ``▀``.
+    """
+    if height % 2:
+        height += 1
+    rgb = im.convert("RGB").resize((width, height))
+    rows = []
+    for y in range(0, height, 2):
+        row = []
+        for x in range(width):
+            top = rgb_to_xterm256(*rgb.getpixel((x, y)))
+            bot = rgb_to_xterm256(*rgb.getpixel((x, y + 1)))
+            row.append((top, bot))
+        rows.append(row)
+    return rows
+
+
 class Covers:
     """Load one small source thumbnail at a time, on demand."""
 
@@ -75,12 +105,7 @@ class Covers:
         try:
             from PIL import Image
 
-            if not url.startswith(
-                (
-                    "https://i0.wp.com/adonisfansub.com/",
-                    "https://adonisfansub.com/wp-content/",
-                )
-            ):
+            if not url.startswith(COVER_HOSTS):
                 return
             with get(url, stream=True) as response:
                 data = response.raw.read(900001)
@@ -89,18 +114,7 @@ class Covers:
             with Image.open(io.BytesIO(data)) as im:
                 if im.width * im.height > 4000000:
                     return
-                im = im.convert("RGB").resize((16, 11))
-                pixels = [
-                    [
-                        16
-                        + sum(
-                            round(c / 51) * w
-                            for c, w in zip(im.getpixel((x, y)), (36, 6, 1))
-                        )
-                        for x in range(16)
-                    ]
-                    for y in range(11)
-                ]
+                pixels = image_to_halfblocks(im, width=24, height=16)
         except Exception:
             pass
         finally:

@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from .core import EXT, clean, size
+from .language import tr_text
 
 SUBS = {".srt", ".ass", ".ssa", ".vtt", ".sub"}
 
@@ -25,14 +26,14 @@ def matching_subs(path):
     return sorted(hits)
 
 
-def inspect_file(path):
+def inspect_file(path, lang="tr"):
     p = Path(path).expanduser().absolute()
     if not p.is_file() or p.is_symlink() or p.suffix.lower() not in EXT:
-        raise ValueError("Yerel bir video dosyası seç.")
+        raise ValueError(tr_text(lang, "ins_pick_local"))
     result = [p.name, f"{p.suffix[1:].upper()}   •   {size(p.stat().st_size)}"]
     hints = []
     if p.stat().st_size >= 2**32:
-        hints.append("FAT32 sınırını aşıyor.")
+        hints.append(tr_text(lang, "ins_fat32"))
     if shutil.which("ffprobe"):
         cmd = [
             "ffprobe",
@@ -53,7 +54,7 @@ def inspect_file(path):
             cmd, capture_output=True, timeout=12, stdin=subprocess.DEVNULL
         )
         if proc.returncode:
-            raise ValueError("FFprobe dosyayı okuyamadı.")
+            raise ValueError(tr_text(lang, "ins_ffprobe_err"))
         data = json.loads(proc.stdout)
         result.append(
             "FFprobe   •   "
@@ -62,7 +63,7 @@ def inspect_file(path):
         for stream in data.get("streams", []):
             typ = stream.get("codec_type")
             codec = clean(stream.get("codec_name", "?")).upper()
-            lang = clean(stream.get("tags", {}).get("language", "?"))
+            slang = clean(stream.get("tags", {}).get("language", "?"))
             if typ == "video" and not stream.get("disposition", {}).get("attached_pic"):
                 transfer = stream.get("color_transfer", "")
                 hdr = {"smpte2084": "PQ / HDR", "arib-std-b67": "HLG / HDR"}.get(
@@ -77,30 +78,28 @@ def inspect_file(path):
                     f"Video   {stream.get('width', '?')}×{stream.get('height', '?')}   {codec}   {hdr}"
                 )
                 if codec in ("HEVC", "AV1", "VP9") or hdr:
-                    hints.append("TV'nin video codec ve HDR desteğini kontrol et.")
+                    hints.append(tr_text(lang, "ins_hdr_hint"))
             elif typ == "audio":
                 result.append(
-                    f"Ses     {lang}   {codec}   {stream.get('channel_layout') or str(stream.get('channels', '?')) + ' ch'}"
+                    f"{tr_text(lang, 'ins_audio_lbl')}{slang}   {codec}   {stream.get('channel_layout') or str(stream.get('channels', '?')) + ' ch'}"
                 )
                 if codec in ("DTS", "TRUEHD", "EAC3", "FLAC"):
-                    hints.append(f"{codec} her TV'de açılmayabilir.")
+                    hints.append(tr_text(lang, "ins_audio_hint", codec=codec))
             elif typ == "subtitle":
-                result.append(f"Altyazı   {lang}   {codec}")
+                result.append(f"{tr_text(lang, 'ins_sub_lbl')}{slang}   {codec}")
                 if codec in ("ASS", "HDMV_PGS_SUBTITLE"):
-                    hints.append("TV altyazı biçimini desteklemeyebilir.")
+                    hints.append(tr_text(lang, "ins_sub_hint"))
     else:
-        result.append("FFprobe bulunamadı. Akışlar ölçülemedi.")
+        result.append(tr_text(lang, "ins_no_ffprobe"))
     matches = matching_subs(p)
-    result.extend("Harici   " + f for f in matches)
-    return (
-        result + list(dict.fromkeys(hints)) + ["Görüntüye işlenmiş yazılar algılanmaz."]
-    )
+    result.extend(tr_text(lang, "ins_ext_lbl") + f for f in matches)
+    return result + list(dict.fromkeys(hints)) + [tr_text(lang, "ins_hardsub")]
 
 
 def episode_number(name):
     stem = Path(name).stem
     m = re.search(
-        r"(?:\bS(\d{1,2})E|\bEP?\s*|\bBölüm\s*|\s-\s*|^)(\d{1,4})(?=$|[ ._\[\]-])",
+        r"(?:(?:^|[._\s\[\]-])(?:S(\d{1,2})E|EP?\s*|Bölüm\s*)|\s-\s*|^)(\d{1,4})(?=$|[ ._\[\]-])",
         stem,
         re.I,
     )

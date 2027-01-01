@@ -1,11 +1,9 @@
 import json
-import os
 import queue
 import tempfile
 import threading
 import time
 from dataclasses import asdict
-from pathlib import Path
 
 from .adonis import catalog, episodes, sources
 from .archive import (
@@ -22,8 +20,9 @@ from .depot import depo_catalog, depo_content, depo_view, yandex_rows
 
 def catalog_changes(rows, site="adonis"):
     """Compare public counts with the last successful run, without logging searches."""
-    base = Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache") / "adonis-anime"
-    cache = base / ("katalog.json" if site == "adonis" else site + ".json")
+    base = CACHE_DIR
+    name = "katalog" if site == "adonis" else site
+    cache = base / f"diff-{name}.json"
     try:
         previous = json.loads(cache.read_text(encoding="utf-8"))
         if not isinstance(previous, dict):
@@ -36,6 +35,8 @@ def catalog_changes(rows, site="adonis"):
             base.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=base, mode="w", delete=False) as f:
                 json.dump(current, f)
+            import os
+
             os.replace(f.name, cache)
         except OSError:
             pass
