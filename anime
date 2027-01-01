@@ -1121,7 +1121,7 @@ class Browser:
 
     def draw(self, title, lines, hint, prompt):
         h, w = self.win.getmaxyx() if self.win else (26, 100)
-        self.limit = max(1, h-11)
+        self.limit = max(1, h-12)
         self.pages = max(1, (len(lines)+self.limit-1)//self.limit)
         if self.choices and self.cursor not in self.choices:
             self.cursor = next((x for x in self.choices if x >= self.page*self.limit), 0)
@@ -1149,114 +1149,119 @@ class Browser:
         def fill(y,x,width,s,c,b=False):
             s = clip(s,width)
             put(y,x,s+" "*max(0,width-cellwidth(s)),c,b)
+        def box(y, x, bh, bw, label="", color=5):
+            if bh < 2 or bw < 2 or y < 0 or x < 0 or y+bh > h or x+bw > w:
+                return
+            top_line = "╭" + ("─"*(bw-2)) + "╮"
+            put(y, x, top_line, color)
+            if label and bw > len(label) + 4:
+                put(y, x+2, " "+label+" ", 1, True)
+            for ry in range(y+1, y+bh-1):
+                put(ry, x, "│", color)
+                put(ry, x+bw-1, "│", color)
+            put(y+bh-1, x, "╰" + ("─"*(bw-2)) + "╯", color)
         if w < 48 or h < 16:
             put(0, 0, "Pencereyi büyüt  ·  48 × 16", 6, True)
             win.refresh()
             return
         side = self.side
-        right = w-side-2
+        right = w-side-2 if side else w-2
         catalog = self.mode=="catalog"
         episodes = self.mode=="episodes" and not self.chosen
         focused = self.results[self.cursor] if catalog and 0 <= self.cursor < len(self.results) else self.anime
-        usb = self.usb_error or (f"● USB × {len(self.drives)}" if self.drives else "○ USB yok")
+        usb = self.usb_error or (f"USB: {self.drives[0].name} ({size(free_bytes(Path(self.drives[0].mount)))} free)"
+                                 if self.drives and self.drives[0].mount
+                                 else (f"USB × {len(self.drives)}" if self.drives else "USB: yok"))
+        # Top rounded header bar
+        box(0, 1, 3, w-2, "", 5)
+        brand = "anime-terminal" if catalog else SITES[self.site]
+        put(1, 3, brand, 15, True)
         status = "Yenileniyor…" if self.pending else (self.checked or "—")
-        if w>=111 and not self.pending:
-            status = "Son kontrol  "+status
-        fill(0,0,w,"",14)
-        if catalog:
-            put(0,1,"  ◢  ANİME ARAMA  ",3,True)
-        else:
-            fill(0,1,19,"  "+SITES[self.site],3,True)
-        stage = 3 if not prompt else (2 if self.chosen else 0 if catalog else 1)
-        x = 30
-        if w>=104:
-            for i,s in enumerate(("Keşfet","Bölümler","Hedef","İndir")):
-                put(0,x,s,16 if i==stage else 8,i==stage)
-                x += len(s)+1
-                if i < 3:
-                    put(0,x,"›",17)
-                    x+=2
-        if w>=70:
-            put(0,w-18-len(status),status,8)
-        put(0,w-14,usb,18 if self.drives else 8,True)
-        put(2,2,clip(title,right-14),1,True)
-        put(2,right-10,f"{self.page+1:>3} / {self.pages}",9,True)
-        # The search box is always live. The faint extension is a suggestion.
+        mid = f"{title}  ·  {self.page+1}/{self.pages}"
+        if w >= 100:
+            put(1, max(20, (w-cellwidth(mid))//2), clip(mid, max(10, w-56)), 8)
+        put(1, max(2, w-3-cellwidth(usb)), usb, 18 if self.drives else 8, True)
+        # Left Search/Guide box
         focus = None
+        box(3, 1, 3, right, "Arama" if catalog else "Durum", 5)
         if catalog:
-            tag = "  ARA  "
-            fill(4,2,right-2,"",10)
-            put(4,2,tag,13,True)
-            x = 3+len(tag)
             text = self.buf
+            x = 3
             if not text:
-                put(4,x,clip("Bir anime adı yaz…",right-x-1),11)
+                put(4, x, clip("Bir anime adı yaz…", right-4), 11)
             elif focused and not text.isdecimal():
                 if focused.title.casefold().startswith(text.casefold()):
-                    put(4,x,clip(text+focused.title[len(text):],right-x-1),11)
+                    put(4, x, clip(text+focused.title[len(text):], right-4), 11)
                 elif norm(text) != norm(focused.title):
-                    put(4,x,clip(text+"   →   "+focused.title,right-x-1),11)
-            shown=clip(text,right-x-2)
+                    put(4, x, clip(text+"  →  "+focused.title, right-4), 11)
+            shown = clip(text, right-5)
             if shown:
-                put(4,x,shown,10,True)
-            focus = (4,x+cellwidth(shown))
+                put(4, x, shown, 7, True)
+            focus = (4, x+cellwidth(shown))
         else:
             if self.chosen:
                 guide = ("Bilgisayarını veya USB belleğini seç." if self.ask_target
                          else "Dosyaları ve kayıt yerini kontrol et.")
             elif episodes:
                 n = len(self.marked)
-                guide = (f"✓ {n} bölüm seçildi   ·   {total_size(v for v in self.files if v.name in self.marked)}"
-                         if n else "Tek bölüm için Enter, birden fazlası için Boşluk.")
+                guide = (f"✓ {n} bölüm seçildi · {total_size(v for v in self.files if v.name in self.marked)}"
+                         if n else "Tek bölüm: Enter  ·  Çoklu seçim: Boşluk")
             else:
                 guide = "Bir indirme kaynağı seç."
             if self.buf:
-                guide = "Seçim   ›   " + self.buf
+                guide = "Seçim › " + self.buf
             if self.picking and episodes and not self.buf:
-                guide = "Bölümleri Boşluk ile işaretle veya A ile tümünü seç."
-            fill(4,2,right-2,"  "+guide if prompt else "  Aktarım sürüyor…",10,True)
-        put(5,2,"─"*(right-2),5)
-        for j,(s, special) in enumerate(visible):
-            y=6+j
-            idx=start+j
+                guide = "Boşluk ile işaretle veya A ile tümünü seç."
+            put(4, 3, clip(guide if prompt else "Aktarım sürüyor…", right-4), 7, True)
+        # Left List box
+        list_h = h - 9
+        box(6, 1, list_h, right, "", 5)
+        inner_w = right - 4
+        if catalog:
+            hdr = f"{'Başlık':<{max(12, inner_w-26)}}  {'Kaynak':<14}  {'Kalite':>6}"
+            put(7, 3, clip(hdr, inner_w), 8, True)
+        else:
+            put(7, 3, clip(title, inner_w), 8, True)
+        put(8, 2, "─"*(right-2), 5)
+        for j, (s, special) in enumerate(visible):
+            y = 9 + j
+            if y >= 6 + list_h - 1:
+                break
+            idx = start + j
             on = idx == self.cursor and idx in self.choices and prompt
             if idx in self.choices:
-                self.hits.append((y,2,right,("row",idx)))
+                self.hits.append((y, 2, right, ("row", idx)))
             if on:
-                fill(y,2,right-2," ▸ "+s,4,True)
+                fill(y, 2, right-2, " " + s, 4, True)
             else:
-                fill(y,2,right-2,"   "+s,2 if special else 7 if j%2==0 else 20,special)
-                if idx in self.choices and not special:
-                    put(y,5,s[:3],1,True)
-                    if catalog or episodes:
-                        meta = s.rsplit("  ",1)[-1].strip()
-                        if meta:
-                            put(y,5+cellwidth(s)-cellwidth(meta),meta,9 if catalog else 1)
+                fill(y, 2, right-2, " " + s, 2 if special else 7 if j%2==0 else 20, special)
+                if idx in self.choices and not special and (catalog or episodes):
+                    meta = s.rsplit("  ", 1)[-1].strip()
+                    if meta:
+                        put(y, max(3, 3+cellwidth(s)-cellwidth(meta)), meta, 18 if "1080" in meta else 9 if catalog else 1)
+        # Right Details box
         if side:
-            self.panel(put,fill,h,w,focused,catalog,prompt)
-        put(h-5,2,"─"*(w-4),5)
+            self.panel(put, fill, box, h, w, focused, catalog, prompt)
+        # Bottom rounded shortcut bar
+        box(h-3, 1, 3, w-2, "", 5)
         if note:
-            put(h-4,2,note,6,True)
-        elif catalog and focused:
-            origin="Site etiketi" if provider(focused)=="adonis" else "Dosya ve klasör adları"
-            put(h-4,2,clip("  "+SITES[provider(focused)]+"   ·   "+origin+"   ·   "+focused.title,w-4),9)
-        elif episodes and self.files and self.cursor>=0:
-            put(h-4,2,clip("  "+self.files[self.cursor].name,w-4),1)
-        elif self.chosen:
-            put(h-4,2,"  "+("USB takarsan listede görünür." if self.ask_target else str(self.folder)),1)
-        for j,row in enumerate(self.shortcuts(prompt)):
-            x=2
-            y=h-3+2*j
-            for i,(key,label,action) in enumerate(row):
-                k=" "+key+" "
-                length=cellwidth(k)+1+cellwidth(label)
-                if x+length>=w:
+            put(h-2, 3, clip(note, w-6), 6, True)
+        else:
+            rows = self.shortcuts(prompt)
+            items = [it for r in rows for it in r]
+            x = 3
+            for i, (key, label, action) in enumerate(items):
+                part = f"{key} {label}"
+                length = cellwidth(part)
+                if x + length >= w - 3:
                     break
-                color = (19 if i==0 else 21 if i==1 else 12) if j==0 else 13
-                put(y,x,k,color,True)
-                put(y,x+cellwidth(k)+1,label,7,True)
-                self.hits.append((y,x,x+length,action))
-                x+=length+(4 if w>=104 else 2)
+                if i > 0:
+                    put(h-2, x, "│", 5)
+                    x += 2
+                put(h-2, x, key, 15 if i%2==0 else 18, True)
+                put(h-2, x+cellwidth(key)+1, label, 8)
+                self.hits.append((h-2, x, x+length, action))
+                x += length + 1
         try:
             curses.curs_set(1 if focus else 0)
             if focus:
@@ -1265,58 +1270,51 @@ class Browser:
             pass
         win.refresh()
 
-    def panel(self,put,fill,h,w,anime,catalog,prompt):
-        # Layered sunset and skyline drawn with ordinary terminal glyphs.
-        x=w-self.side
-        width=self.side-2
-        for y in range(2,h-5):
-            fill(y,x,width,"",14)
-        art = [
-            ("    ✦                ·     ",18),
-            ("           ▄████▄       ✧  ",16),
-            ("   ·     ▄████████▄        ",16),
-            ("        ████████████   ·   ",15),
-            ("        ▀▀▀▀▀▀▀▀▀▀▀▀       ",15),
-            ("  ▄   ▄  ▀▀▀▀▀▀▀▀▀▀   ▄    ",17),
-            (" ▄█▄ ██ ▄  ▄▄ ▄  ▄ █▄ █▄ ▄ ",17),
-            (" █████▄███▄████▄██████████ ",18)]
-        top=3
-        if h>=27:
-            for line,color in art:
-                put(top,x+(width-len(line))//2,line,color)
-                top+=1
-            top+=1
-        def line(text,color=14,bold=False):
+    def panel(self, put, fill, box, h, w, anime, catalog, prompt):
+        x = w - self.side
+        width = self.side - 1
+        bh = h - 6
+        box(3, x, bh, width, "Detaylar" if catalog else "Özet", 5)
+        top = 5
+        def line(text, color=7, bold=False):
             nonlocal top
-            if top<h-5:
-                put(top,x+2,clip(text,width-4),color,bold)
-            top+=1
-        line("◆  "+("ANİME KARTI" if catalog else "İNDİRME ÖZETİ"),18,True)
-        top+=1
+            if top < 3 + bh - 1:
+                put(top, x+2, clip(text, width-4), color, bold)
+            top += 1
+        def kv(k, v, vc=7):
+            nonlocal top
+            if top < 3 + bh - 1:
+                put(top, x+2, f"{k:<10}", 8)
+                put(top, x+12, clip(v, width-14), vc, False)
+            top += 1
         if not anime:
-            line("Bir anime ara",8)
+            line("Bir anime seç", 8)
             return
-        for part in textwrap.wrap(anime.title,width-5)[:3]:
-            line(part,14,True)
-        if catalog and anime.alt and norm(anime.alt)!=norm(anime.title):
-            line(anime.alt,8)
-        top+=1
-        if catalog:
-            line(SITES[provider(anime)]+"  ·  "+self.quality_label(anime),16,True)
-        if provider(anime)=="depo":
-            if not catalog:
-                line("Anime Deposu  ·  Arşiv",16,True)
+        for part in textwrap.wrap(anime.title, width-4)[:2]:
+            line(part, 7, True)
+        if catalog and anime.alt and norm(anime.alt) != norm(anime.title):
+            line(anime.alt, 8)
+        top += 1
+        if provider(anime) == "depo":
+            kv("Kaynak", "Anime Deposu", 16)
+            kv("Kalite", self.quality_label(anime), 18)
         else:
-            line(f"★ {anime.score or '—'}  ·  {anime.kind}  ·  {anime.count}",16,True)
-        if catalog:
-            line(anime.state,18)
-            top+=1
-            for genre in anime.genres.split(" · "):
-                line("  ▸ "+genre,15)
-        else:
+            kv("Puan", anime.score or "—", 16)
+            kv("Tür", anime.kind or "—")
+            kv("Bölüm", anime.count or "—")
+            kv("Kalite", self.quality_label(anime), 18)
+            kv("Kaynak", SITES[provider(anime)])
+            if catalog and anime.state:
+                kv("Durum", anime.state, 18)
+        if catalog and anime.genres:
+            top += 1
+            for genre in anime.genres.split(" · ")[:5]:
+                line("▸ " + genre, 15)
+        elif not catalog:
             if self.source:
-                line(self.source[0]+"   "+self.source[1],8)
-            top+=1
+                top += 1
+                kv("Sunucu", self.source[0])
+            top += 1
             group = self.chosen or [v for v in self.files if v.name in self.marked]
             line(f"{len(group)} bölüm seçildi" if group else "Bölüm seç",15,True)
             if group:
