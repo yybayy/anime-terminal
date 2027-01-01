@@ -9,8 +9,7 @@ from pathlib import Path
 
 from . import __version__
 from .app import Browser
-from .archive import english_index
-from .catalog import both_catalogs
+from .catalog import unified_catalog
 from .core import ERRORS, SITES, default_dir, error, provider
 from .media import inspect_file
 
@@ -63,13 +62,19 @@ def run():
         app.hd_only = args.hd
         app.only_stars = args.favoriler
         if args.liste or win is None:
-            app.rows, warning = english_index() if args.en else both_catalogs()
+            app.rows, warning = unified_catalog(english=args.en)
             app.query = initial
             if warning:
                 print(warning, file=sys.stderr)
             found = app.matches()
             for a in found:
-                print(SITES[provider(a)], app.quality_label(a), a.title, sep=" · ")
+                print(
+                    a.sub + " altyazı",
+                    SITES[provider(a)],
+                    app.quality_label(a),
+                    a.title,
+                    sep=" · ",
+                )
             print(f"{len(found)} kayıt", file=sys.stderr)
             return
         app.run()

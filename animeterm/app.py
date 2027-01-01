@@ -209,7 +209,7 @@ class Browser(Desk):
                 [chosen]
                 + (
                     []
-                    if self.english
+                    if chosen.sub == "EN"
                     else [
                         a for a in self.results if norm(a.title) == norm(chosen.title)
                     ]
@@ -219,6 +219,8 @@ class Browser(Desk):
         for a in candidates:
             if len(self.inflight) >= 3:
                 break
+            if provider(a) == "yandex":
+                continue
             if a.url in self.inflight or (
                 a.url in self.quality and now - self.quality[a.url][1] < REFRESH
             ):
@@ -237,6 +239,8 @@ class Browser(Desk):
                 if self.quality[a.url][0] not in ("Okunamadı", "Belirsiz")
                 else video_tag(a) or self.quality[a.url][0]
             )
+        if provider(a) == "yandex":
+            return resolution([a.terms])
         return video_tag(a) or ("…" if a.url in self.inflight else "—")
 
     def switch(self, mode, branch=None):
@@ -281,6 +285,16 @@ class Browser(Desk):
 
     def receive(self):
         mode, result, message = self.pending.get()
+        if mode == "partial":
+            if not self.catalog_time:
+                anchor = self.row_id(self.cursor) if self.cursor >= 0 else None
+                self.rows = result
+                if self.initial:
+                    self.buf, self.initial = self.initial, ""
+                if anchor:
+                    ids = self.row_ids()
+                    self.cursor = ids.index(anchor) if anchor in ids else -1
+            return
         self.pending = None
         anchor = self.row_id(self.cursor) if self.cursor >= 0 else None
         self.next_check = time.monotonic() + REFRESH
@@ -291,14 +305,14 @@ class Browser(Desk):
         self.problem = ""
         self.mode = mode
         if mode == "catalog":
-            previous = {a.url: a.count for a in self.rows}
+            previous = {a.url: a.count for a in self.rows} if self.catalog_time else {}
             self.problem = message
-            for name in ("english",) if self.english else ("adonis", "depo"):
-                subset = (
-                    result
-                    if self.english
-                    else [a for a in result if provider(a) == name]
-                )
+            for name in ("english", "adonis", "depo", "yandex", "ia"):
+                subset = [
+                    a
+                    for a in result
+                    if ("english" if a.sub == "EN" else provider(a)) == name
+                ]
                 if subset:
                     self.new.update(catalog_changes(subset, name))
             if previous:
@@ -387,7 +401,7 @@ class Browser(Desk):
         key = norm(text)
         if not key:
             return pool
-        if self.win and self.english and text.isdecimal():
+        if self.win and text.isdecimal():
             return pool
         if text.isdecimal() and 1 <= int(text) <= len(pool):
             return [pool[int(text) - 1]]
@@ -574,18 +588,18 @@ class Browser(Desk):
                 src = {
                     "adonis": "Adonis",
                     "depo": "Depo",
-                    "ia": "Arşiv",
+                    "ia": "Arşiv" if self.lang == "tr" else "Archive",
                     "cinnet": "Cinnet",
+                    "yandex": "Yandex",
                 }[provider(a)]
                 quality = self.tr_meta(self.quality_label(a))
-                meta = f"{src:<6}  {quality:>10}"
-                if self.width >= 66:
-                    meta = f"{SITES[provider(a)]:<13}  {quality:>10}"
-                    info = a.state if provider(a) in EXTRA else a.count
-                    meta = f"{info:>10}   " + meta
-                if self.english:
-                    audio = a.genres.split(" · ")[-1]
-                    meta = f"{a.kind:>6}  {audio:>10}  {quality:>10}"
+                label = a.sub + (" altyazı" if self.lang == "tr" else " subs")
+                if a.state == "Altyazı belirsiz":
+                    label += "?"
+                meta = f"{label:<11} {src:<7} {quality:>8}"
+                if self.width >= 87:
+                    audio = a.genres.split(" · ")[-1] if a.sub == "EN" else a.count
+                    meta = f"{clip(audio, 12):>12}   " + meta
                 lines.append((columns(left, meta, self.width), mark))
             hint = "↑ ↓ seç   Enter aç / ilerle   ← → sayfa   liste tümü   yeni"
             prompt = "Anime ara veya numara gir"
@@ -660,18 +674,20 @@ class Browser(Desk):
             )
             suffix = (
                 " - " + hashlib.sha256(self.anime.url.encode()).hexdigest()[:8]
-                if self.english and self.anime.state != "EN subs"
+                if self.anime.sub == "EN" and self.anime.state != "EN subs"
                 else ""
             )
             if self.section:
                 suffix += "-" + hashlib.sha256(self.section.encode()).hexdigest()[:8]
             return base / filename(
-                ("EN - " if self.english else "")
+                ("EN - " if self.anime.sub == "EN" else "")
                 + SITES[self.site]
                 + " - "
                 + part
                 + suffix
             )
+        if self.site == "yandex":
+            return base / filename("TR - Yandex - " + self.anime.title)
         if self.site == "depo":
             base = base / "Anime Deposu" if not self.drive else base
             suffix = " - " + self.source[1] if self.trail and self.source else ""
@@ -691,19 +707,6 @@ class Browser(Desk):
         if text in META_TR and self.lang in META_TR[text]:
             return META_TR[text][self.lang]
         return text.replace("Bölüm", EP_WORD.get(self.lang, "Ep"))
-
-    def toggle_collection(self):
-        if self.chosen or self.mode != "catalog":
-            return
-        self.group = ""
-        self.english = not self.english
-        self.only_stars = self.hd_only = False
-        self.rows, self.results, self.options = [], [], []
-        self.new.clear()
-        self.anime = self.source = None
-        self.saved_page = 0
-        self.initial = self.query = self.catalog_time = self.last_search = ""
-        self.switch("catalog")
 
     def pick_language(self):
         if not self.win:
@@ -940,6 +943,12 @@ class Browser(Desk):
         if k == curses.KEY_F1:
             self.panel("" if self.overlay == "help" else "help")
             return
+        if k in (curses.KEY_F6, "\x0c"):
+            if self.overlay == "library":
+                self.panel("")
+            else:
+                self.open_library()
+            return
         if k in (curses.KEY_F11, "\x04"):
             self.panel("" if self.overlay == "queue" else "queue")
             return
@@ -967,9 +976,6 @@ class Browser(Desk):
                 self.hd_only = not self.hd_only
             self.page = 0
             self.cursor = -1
-            return
-        if k == curses.KEY_F6:
-            self.toggle_collection()
             return
         catalog = self.mode == "catalog"
         episodes = self.mode == "episodes" and not self.chosen

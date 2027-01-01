@@ -20,7 +20,7 @@ YANDEX = "https://cloud-api.yandex.net/v1/disk/public/resources"
 HTTP = requests.Session()
 HTTP.headers.update(
     {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AnimeTerminal/1.2",
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AnimeTerminal/1.3",
         "Accept-Encoding": "identity",
     }
 )
@@ -48,6 +48,7 @@ class Anime:
     state: str = ""
     genres: str = ""
     cover: str = ""
+    sub: str = "TR"
 
 
 @dataclass
@@ -108,6 +109,7 @@ SITES = {
     "adonis": "Adonis Fansub",
     "depo": "Anime Deposu",
     "ia": "Internet Archive",
+    "yandex": "Yandex Disk",
     "cinnet": "Cinnet Fansub",
 }
 
@@ -186,6 +188,8 @@ def favorites():
 
 
 def provider(a):
+    if a.url.startswith("https://yadi.sk/"):
+        return "yandex"
     if a.url.startswith(IA):
         return "ia"
     if a.url.startswith(MF):

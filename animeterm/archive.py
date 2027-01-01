@@ -60,9 +60,30 @@ EXTRA = {
 }
 
 
-# EN is a separate collection, independent of the UI language.
+# Source language is independent of the UI language.
 # (title, alternate search term, archive identifier, declared audio, scope)
 EN_ITEMS = [
+    (
+        "One Piece 0001–1000 (HorribleSubs)",
+        "One Piece",
+        "one-piece-0001-1000-1999-horrible-subs",
+        "?",
+        "TV",
+    ),
+    (
+        "Naruto Complete (001–220 + Movies) [BD 1080p HEVC Dual Audio]",
+        "Naruto",
+        "naruto-complete-001-220-bd-1080p-hevc-dual-audio",
+        "Dual",
+        "TV",
+    ),
+    (
+        "Naruto Shippuden 152–175 [Taka 720p]",
+        "Naruto Shippuuden",
+        "taka-naruto-shippuuden-152-175-720p-8-e-2-b-92-bd",
+        "?",
+        "TV",
+    ),
     ("Your Name", "Kimi no Na wa", "your-name-2016-2160p", "?", "Film"),
     ("Lucky Star", "Virus123", "virus123-lucky-star-english-sub-1080p", "?", "TV"),
     (
@@ -100,6 +121,7 @@ def english_catalog():
             IA + key,
             kind=kind,
             state="EN subs",
+            sub="EN",
             genres="Audio · " + audio,
         )
         for title, alt, key, audio, kind in EN_ITEMS
@@ -116,7 +138,7 @@ SKIP = re.compile(
 MEDIA = {"MPEG4", "Matroska", "Cinepack", "h.264", "QuickTime", "WebM"}
 
 
-def index_rows(docs):
+def index_rows(docs, english_query=False):
     rows = {a.url: a for a in english_catalog()}
     for item in docs:
         if not isinstance(item, dict):
@@ -140,6 +162,25 @@ def index_rows(docs):
             else str(subjects)
         )[:1000]
         info = title + " " + tags
+        description = clean(item.get("description") or "")[:1600]
+        if re.search(r"(?i)\b(?:horrible\s*subs|subsplease)\b", title):
+            info += " fansub English sub"
+        if re.search(
+            r"(?i)\b(?:naruto|one piece|boruto|dragon ball|bleach|detective conan|attack on titan|demon slayer|hunter x hunter|jujutsu kaisen|my hero academia|fairy tail|one punch man|black clover|shingeki no kyojin)\b",
+            title,
+        ):
+            info += " anime"
+        if (english_query or EN_LABEL.search(description)) and not re.search(
+            r"(?i)(no|without) english sub", description
+        ):
+            info += " English sub"
+        if re.search(
+            r"(?i)\b(?:game|dub only|recap|parody|clip|teaser|highlights|behind the scenes|tiktok|cosplay|commercial|fan made|gacha|unboxing)\b",
+            info,
+        ):
+            continue
+        if re.search(r"(?i)naruto hicho|hungry days|anim[e] newsnetwork", title):
+            continue
         if not title or SKIP.search(info) or not EN_LABEL.search(info):
             continue
         if not re.search(
@@ -178,6 +219,7 @@ def index_rows(docs):
             IA + ident,
             kind=kind,
             state="EN · etiket",
+            sub="EN",
             genres="Audio · " + codec,
         )
     return list(rows.values())
@@ -203,9 +245,11 @@ def english_index(force=False):
             "output": "json",
             "sort[]": "downloads desc",
         }
-        docs = get("https://archive.org/advancedsearch.php", params=params).json()[
-            "response"
-        ]["docs"]
+        docs = get(
+            "https://archive.org/advancedsearch.php",
+            headers={"Accept-Encoding": "gzip"},
+            params=params,
+        ).json()["response"]["docs"]
         rows = index_rows(docs)
         if len(rows) <= len(EN_ITEMS):
             raise ValueError("Empty index")
@@ -257,7 +301,9 @@ def extra_videos(anime):
     key = anime.url.rsplit("/", 1)[-1]
     videos = []
     if provider(anime) == "ia":
-        data = get("https://archive.org/metadata/" + key).json()
+        data = get(
+            "https://archive.org/metadata/" + key, headers={"Accept-Encoding": "gzip"}
+        ).json()
         if (
             data.get("is_dark")
             or str(data.get("metadata", {}).get("access-restricted-item")).lower()
@@ -277,7 +323,7 @@ def extra_videos(anime):
             if height.isdecimal() and resolution([stem]) != height + "p":
                 stem += " [" + height + "p]"
             url = "https://archive.org/download/" + key + "/" + quote(name, safe="/")
-            local = filename(stem + Path(name).suffix)
+            local = stem + Path(name).suffix
             if len(local.encode("utf-8")) > 220:
                 token = hashlib.sha256(name.encode()).hexdigest()[:10]
                 local = (
@@ -288,7 +334,7 @@ def extra_videos(anime):
                 )
             videos.append(
                 Video(
-                    local,
+                    filename(local),
                     int(item.get("size") or 0),
                     url,
                     section=str(Path(name).parent) if "/" in name else "",
@@ -317,3 +363,46 @@ def extra_videos(anime):
 
 def extra_quality(videos):
     return resolution(v.name for v in videos)
+
+
+# Additional public records where captions are declared in the description
+# or by a named English subtitle group. Do not cache full descriptions.
+MORE_QUERY = 'mediatype:movies AND NOT access-restricted-item:true AND NOT identifier:youtube-* AND NOT (subject:hentai OR subject:nsfw OR subject:adult OR subject:porn OR title:hentai) AND (title:subsplease OR title:horriblesubs OR title:"horrible subs" OR ((subject:anime OR subject:fansub OR title:anime OR title:naruto OR title:"one piece" OR title:boruto OR title:"dragon ball" OR title:bleach OR title:"detective conan" OR title:"attack on titan" OR title:"demon slayer" OR title:"hunter x hunter" OR title:"jujutsu kaisen" OR title:"my hero academia" OR title:"fairy tail" OR title:"one punch man" OR title:"black clover" OR title:"shingeki no kyojin") AND (description:"english sub" OR description:"english subs" OR description:"english subtitles" OR description:"eng sub" OR title:"english sub" OR title:"eng sub" OR title:"english subbed" OR title:"eng subs" OR title:"english subs")))'
+
+
+def expanded_index(force=False):
+    from dataclasses import asdict
+
+    path = INDEX_FILE.with_name("supplement-v1.json")
+    old = []
+    try:
+        old = [Anime(**d) for d in json.loads(path.read_text(encoding="utf8"))]
+        if not force and old and time.time() - path.stat().st_mtime < INDEX_TTL:
+            return old, ""
+    except (OSError, TypeError, ValueError):
+        pass
+    try:
+        data = get(
+            "https://archive.org/advancedsearch.php",
+            headers={"Accept-Encoding": "gzip"},
+            params={
+                "q": MORE_QUERY,
+                "fl[]": ["identifier", "title", "subject", "format"],
+                "rows": 3500,
+                "output": "json",
+                "sort[]": "downloads desc",
+            },
+        ).json()["response"]
+        # Search requires an English label in the title/description or a known
+        # subtitle group. Avoid transferring several MB of long descriptions.
+        docs = data["docs"]
+        rows = index_rows(docs, english_query=True)[len(EN_ITEMS) :]
+        if not rows:
+            raise ValueError("Empty")
+    except ERRORS:
+        return old, "EN ek dizin çevrimdışı"
+    try:
+        save_json(path, [asdict(a) for a in rows])
+    except OSError:
+        pass
+    return rows, ""

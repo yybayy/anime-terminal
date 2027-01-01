@@ -132,7 +132,8 @@ class UI(Base):
         with patch("curses.getmouse", return_value=(0, x, y, 0, c.BUTTON1_CLICKED)):
             self.key(c.KEY_MOUSE)
 
-    def test_keyboard_mouse(self):
+    @patch("animeterm.shelf.library", return_value={})
+    def test_keyboard_mouse(self, scan):
         for dims in ((24, 80), (36, 135)):
             b = self.b
             b.win.getmaxyx.return_value = dims
@@ -145,7 +146,9 @@ class UI(Base):
             self.assertEqual(b.overlay, "help")
             self.key("\x1b")
             self.key(c.KEY_F6)
-            self.assertFalse(b.rows)
+            self.assertEqual(b.overlay, "library")
+            self.key("\x1b")
+            self.assertTrue(b.rows)
             b.rows = [title()]
             self.paint()
             self.click(("row", 0))

@@ -158,3 +158,76 @@ def depo_view(mode, source, out):
         return
     src = ("Google Drive", source[1], source[2])
     out.put(("episodes", (src, sort_videos(videos)), ""))
+
+
+# Public listings checked against Yandex metadata. Resolve short-lived URLs
+# only after the user opens the entry.
+YADISK = [
+    (
+        "Boku no Hero Academia S1",
+        "https://yadi.sk/d/aQio3xV0mh9hQw",
+        "720p",
+        "Anime Deposu",
+    ),
+    ("Date A Live", "https://yadi.sk/d/wHcUf561Q75FrQ", "720p", "Anime Deposu"),
+    ("Date A Live II", "https://yadi.sk/d/dCx5aTvU7CEFKw", "720p", "Anime Deposu"),
+    ("Dimension W", "https://yadi.sk/d/yhvVvIC9RNYFiA", "720p", "Anime Deposu"),
+    ("D.Gray Man Hallow", "https://yadi.sk/d/okaOvxz_dNwzxg", "720p", "Anime Deposu"),
+    ("Jikan no Shihaisha", "https://yadi.sk/d/QiU3GC4XxMcn7w", "720p", "Anime Deposu"),
+    ("Jormungand S1", "https://yadi.sk/d/Z1qBcTVMuhMK8g", "720p", "Anime Deposu"),
+    (
+        "Kore wa Zombie Desu ka",
+        "https://yadi.sk/d/n54uHnfHiS1aFQ",
+        "720p",
+        "Anime Deposu",
+    ),
+    (
+        "Naruto Movie 1 – Ninja Clash in the Land of Snow",
+        "https://yadi.sk/i/e37xBSlt2ulDfA",
+        "720p",
+        "Anime Deposu",
+    ),
+    (
+        "Jormungand S2 Perfect Order",
+        "https://yadi.sk/d/4N0EhyPGO52Irg",
+        "720p",
+        "Anime Deposu",
+    ),
+    (
+        "Naruto Sezon 7 [154-178]",
+        "https://yadi.sk/d/L3uMy5_F9d32Uw",
+        "720p",
+        "Anime Deposu",
+    ),
+    (
+        "Naruto Sezon 8 [179-202]",
+        "https://yadi.sk/d/GnS4Ac5afuR8NA",
+        "720p",
+        "Anime Deposu",
+    ),
+    (
+        "Naruto Sezon 9 [203-220]",
+        "https://yadi.sk/d/_C1qgIL5RJceCg",
+        "720p",
+        "Anime Deposu",
+    ),
+    (
+        "Kuroko's Basketball Winter Cup Highlights 3",
+        "https://yadi.sk/i/RoeV58_J3HgHxE",
+        "1080p",
+        "Anime İndir",
+    ),
+    (
+        "Trinity Seven Movie – Eternity Library and Alchemic Girl",
+        "https://yadi.sk/i/v9nU7Ud_3FQj8D",
+        "1080p",
+        "Anime İndir",
+    ),
+]
+
+
+def yandex_rows():
+    return [
+        Anime(name, "", quality, "Yandex", url, state=site, kind="Yandex Disk")
+        for name, url, quality, site in YADISK
+    ]

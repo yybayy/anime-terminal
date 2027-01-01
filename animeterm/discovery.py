@@ -6,7 +6,7 @@ import threading
 import time
 from functools import lru_cache
 
-from .core import get
+from .core import get, provider
 
 
 @lru_cache(maxsize=4096)
@@ -30,7 +30,7 @@ def groups(rows):
     result = {}
     for a in rows:
         key = re.sub(r"[ ._\-]+", " ", series(a.title).casefold()).strip()
-        result.setdefault(key, []).append(a)
+        result.setdefault((a.sub, provider(a), key), []).append(a)
     return result
 
 

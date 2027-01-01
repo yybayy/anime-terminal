@@ -12,6 +12,7 @@ def build(target):
         src = Path(__file__).resolve().parents[1] / "animeterm"
         dst = Path(tmp) / "animeterm"
         dst.mkdir()
+        shutil.copytree(src / "shaders", dst / "shaders")
         for module in src.glob("*.py"):
             shutil.copyfile(module, dst / module.name)
         zipapp.create_archive(

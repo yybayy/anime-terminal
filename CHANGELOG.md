@@ -1,6 +1,11 @@
 # Changes
 
-## Unreleased · 1.2 development
+## Unreleased · 1.3 development
+
+- Search TR and EN together, including additional Yandex and archive results.
+- Browse local folders with F6 and play videos with mpv. Toggle Anime4K during playback.
+
+## 1.2 development
 
 - Search the expanded English index and drill into grouped editions. Compare label estimates with local FFprobe stream details and external subtitle matches.
 - Browse while transfers run. Pause, retry and reopen queue history. Interrupted transfers start paused.

@@ -94,19 +94,19 @@ def draw(self, title, lines, unused, prompt):
         tip = loc("Bir kaynak veya klasör seç", "Choose a source or folder")
     active = sum(r["state"] in ("active", "waiting") for r in self.jobs_list)
     usb = "USB " + str(len(self.drives)) if self.drives else self.t("usb_none")
-    badge = "TR" if not self.english else "EN"
+    badge = "TR+EN" if not self.english else "EN"
     band(0, 1, w - 2, "", 14)
     put(0, 1, "  ◢ ANIME  ", 3, True)
     put(0, 13, " " + badge + " ", 19, True)
-    self.hits.append((0, 13, 17, curses.KEY_F6))
+
     progress = self.t("refreshing") if self.pending else self.checked
     if w >= 75:
-        put(0, 20, progress, 8)
+        put(0, 22, progress, 8)
     put(0, w - 14, clip(usb, 12), 18, True)
     tag = loc("Kuyruk", "Queue") + f" {active}"
     put(0, w - 30, tag, 16, True)
     self.hits.append((0, w - 30, w - 15, curses.KEY_F11))
-    if catalog and self.english:
+    if catalog:
         headline = (
             f"{self.group_count} "
             + loc("başlık", "titles")
@@ -115,9 +115,9 @@ def draw(self, title, lines, unused, prompt):
         )
         if self.group:
             headline = loc("Sürümler", "Versions") + "   /   " + self.group
-    if catalog and self.english and self.only_stars:
+    if catalog and self.only_stars:
         headline += "  ★"
-    if catalog and self.english and self.hd_only:
+    if catalog and self.hd_only:
         headline += "  1080p+"
     put(2, 2, columns(headline, f"{self.page + 1} / {self.pages}", edge - 3), 1, True)
     focus = None
@@ -149,11 +149,7 @@ def draw(self, title, lines, unused, prompt):
             True,
         )
     if catalog:
-        rhs = (
-            ("Ses     Video" if tr else "Audio     Video")
-            if self.english
-            else self.t("source_col") + "       Video"
-        )
+        rhs = loc("Altyazı     Kaynak     Video", "Subs        Source     Video")
         label = columns(self.t("title_col"), rhs, edge - 7)
     elif episodes:
         label = columns(
@@ -210,6 +206,10 @@ def draw(self, title, lines, unused, prompt):
             if current.alt:
                 info(current.alt, 8)
             info(SITES[provider(current)], 16)
+            info(
+                current.sub + loc(" altyazı · kaynak etiketi", " subs · source label"),
+                18,
+            )
             if current.state:
                 info(current.state, 18)
             if current.url in self.checked_at:

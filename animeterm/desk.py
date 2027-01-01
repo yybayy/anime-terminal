@@ -8,9 +8,10 @@ from .discovery import Covers, groups, series
 from .jobs import Jobs
 from .media import inspect_file
 from .screen import draw
+from .shelf import Shelf
 
 
-class Desk:
+class Desk(Shelf):
     def setup(self):
         self.jobs_list = []
         self.overlay = self.overlay_note = self.group = ""
@@ -22,10 +23,12 @@ class Desk:
         self.scanning = False
         self.pages = 1
         self.show_queue = False
+        self.player = None
+        self.enhance = True
 
     def matches(self):
         self.groups_by_url = {}
-        if not self.english or not self.win:
+        if not self.win:
             return self.raw_matches()
         pool = self.raw_matches()
         grouped = groups(pool)
@@ -81,6 +84,23 @@ class Desk:
         move = ("↓", self.t("nav"), c.KEY_DOWN)
         page = ("→", self.t("page"), c.KEY_RIGHT)
         other = [jobs, helpkey, quitkey]
+        if self.overlay == "library":
+            first = [move, back]
+            if self.shelf_items:
+                first.insert(
+                    0,
+                    enter(
+                        L("Oynat", "Play")
+                        if self.open_folder
+                        else L("Klasörü aç", "Open folder")
+                    ),
+                )
+            if self.open_folder:
+                first.insert(1, ("V", L("Profil", "Profile"), "v"))
+            return [
+                first,
+                [("F5", self.t("refresh"), c.KEY_F5), jobs, helpkey, quitkey],
+            ]
         if self.overlay == "queue":
             if not self.jobs_list:
                 return [[back, helpkey, quitkey]]
@@ -131,7 +151,7 @@ class Desk:
             return [
                 first,
                 [
-                    ("F6", "TR" if self.english else "EN", c.KEY_F6),
+                    ("F6", L("Kitaplık", "Library"), c.KEY_F6),
                     ("F4", "1080p+", c.KEY_F4),
                     jobs,
                     helpkey,
@@ -156,13 +176,15 @@ class Desk:
     def overlay_view(self):
         self.choices = {}
         tr = self.lang == "tr"
+        if self.overlay == "library":
+            return self.shelf_view()
         if self.overlay == "help":
             lines = (
                 [
                     "Adı yaz → Tab ile tamamla → Enter ile aç. Fareyle satırı seç.",
                     "↑ ↓  Seç    ← →  Sayfa    Esc  Temizle / geri    F10  Çık",
                     "F3  Yeniler    F4  1080p+ etiketi    F5  Şimdi yenile",
-                    "F6  TR / EN arşiv    F7  Dil    F8  ★ ekle/kaldır    F9  Favoriler",
+                    "F6  Kitaplık    F7  Dil    F8  ★ ekle/kaldır    F9  Favoriler",
                     "F2  Kaynak değiştir    Boşluk  Bölüm işaretle    A  Açık klasör",
                     "Enter  Hedef seç → Bilgisayar / USB → Enter ile onayla",
                     "F11 veya Ctrl+D  Kuyruk    Boşluk  Duraklat / yeniden dene",
@@ -176,7 +198,7 @@ class Desk:
                 else [
                     "Type a title → Tab completes → Enter opens. Click to select.",
                     "↑ ↓ Select   ← → Page   Esc Clear / back   F10 Exit",
-                    "F3 New   F4 1080p+ label   F5 Refresh   F6 TR / EN catalog",
+                    "F3 New   F4 1080p+ label   F5 Refresh   F6 Library",
                     "F7 Language   F8 Toggle star   F9 Favorites   F2 Sources",
                     "Space Mark   A Current folder   Enter Destination → Confirm",
                     "F11 / Ctrl+D Queue   Space Pause / retry   P Pause all   R Resume",
@@ -249,6 +271,8 @@ class Desk:
         )
 
     def overlay_key(self, k):
+        if self.overlay == "library":
+            return self.shelf_key(k)
         if k == "\x1b":
             self.panel("queue" if self.overlay == "inspect" else "")
         elif k in (c.KEY_RIGHT, c.KEY_LEFT, c.KEY_NPAGE, c.KEY_PPAGE):
@@ -301,6 +325,8 @@ class Desk:
                     dirty = True
                 if self.covers.changed.is_set():
                     self.covers.changed.clear()
+                    dirty = True
+                if self.overlay == "library" and self.shelf_tick():
                     dirty = True
                 if not self.overlay:
                     if self.quality_tick() or self.poll_usb():

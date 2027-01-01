@@ -16,11 +16,19 @@ Anime adını yaz, kaynakları karşılaştır ve seçtiğin bölümleri bilgisa
 | F1 | Yardım ve yazılı komutlar |
 | F2 | Bölüm listesinden kaynağa dön |
 | F3 · F4 · F5 | Yeniler · bilinen 1080p+ etiketleri · yenile |
-| F6 · F7 | Türkçe / İngilizce arşiv · arayüz dili |
+| F6 · F7 | Kitaplık · arayüz dili |
 | F8 · F9 | Favoriye ekle veya çıkar · favorileri göster |
 | ← → · Esc · F10 | Sayfa · temizle veya geri dön · çık |
 
 80×24 pencere yeterli. 135×36 boyutunda detay paneli ve uygun kaynaklarda renkli kapak önizlemesi görünür. Bazı iletiler yalnızca Türkçe veya İngilizcedir.
+
+## Kitaplık ve mpv
+
+**F6** veya **Ctrl+L** ile Kitaplık açılır. İndirme dizini, geçmişteki tamamlanmış hedefler ve bağlı USB'nin Anime dizini taranır. USB kökünde ve bir alt klasöründeki videolar da görünür. **F5** listeyi yeniler. Klasörde **Enter** bölümleri açar. Videoda **Enter** mpv ile oynatır. **Esc** geri döner.
+
+Oynatma için mpv komutu PATH üzerinde bulunmalı. Fedora'da `sudo dnf install mpv` kullanabilirsin. **V** ile uygulama profili ve kendi mpv ayarların arasında geçebilirsin. Uygulama profili [Anime4K v4.0](https://github.com/bloc97/Anime4K) için altı filtreyi, renk bantlarını azaltma ayarını, stereo sesi ve öncelikle Türkçe altyazıyı kullanır. Oynatıcıda **F2** filtreleri açar, **F3** kapatır. Bu işlem görüntüyü oynatırken ölçekler. Dosyanın çözünürlüğü değişmez.
+
+mpv ve Haruna ayarlarına yazılmaz. Filtreler ve Lua betiği önbellekte tutulur. Linux'ta VAAPI, diğer sistemlerde otomatik donanım hızlandırma seçilir. uosc gibi kişisel eklentiler paketlenmez.
 
 ## Kurulum
 
@@ -67,7 +75,7 @@ python tools/build.py anime.pyz
 
 ## Kaynaklar ve sınırlar
 
-Türkçe listede Adonis Fansub, Anime Deposu, Internet Archive ve Cinnet Fansub kayıtları birlikte aranır. İngilizce arşiv Internet Archive üst verilerini tarar. Türkçe liste yaklaşık iki dakikada, İngilizce dizin altı saatte yenilenir. F5 önbelleği atlar. Kesintide son başarılı liste kullanılabilir.
+Tek aramada Adonis Fansub, Anime Deposu, Anime İndir, Internet Archive ve Cinnet Fansub sonuçları görünür. TR ve EN kaynak veya yayıncı etiketidir. İngilizce aramada açıklamalar ve altyazı ekipleri de taranır. --en yalnızca İngilizce sonuçları gösterir. Yandex bağlantıları elle kontrol edilmiş bir listeden gelir. Türkçe liste yaklaşık iki dakikada, İngilizce dizin altı saatte yenilenir. F5 önbelleği atlar. Kesintide son başarılı liste kullanılabilir.
 
 Başlık sayısı yaklaşık gruplamadır. Aynı adın farklı sürümleri olabilir. Kaynak ve dosya adı etiketleri altyazı, ses, doğal 4K veya HDR garantisi vermez. Bilinmeyen kalite F4 filtresine girmez. Bölüm boşlukları adlardan tahmin edilir. FFprobe yalnızca seçilen yerel dosyayı inceler. Görüntüye işlenmiş yazıları okuyamaz. Aynı klasördeki video.tr.srt gibi eşleşmeler listelenir.
 

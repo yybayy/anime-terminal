@@ -15,11 +15,17 @@ Search anime catalogs, compare editions and queue episodes for a computer or USB
 | --- | --- |
 | F1 · F2 | Help and text commands · change source from episode list |
 | F3 · F4 · F5 | Recent changes · known 1080p+ labels · refresh |
-| F6 · F7 | Turkish / English catalog · interface language |
+| F6 · F7 | Library · interface language |
 | F8 · F9 | Toggle star · favorites |
 | ← → · Esc · F10 | Page · clear or go back · exit |
 
 Use an 80×24 terminal or expand to 135×36 for details and available cover previews. Some messages are only available in Turkish or English.
+
+## Local playback
+
+Press **F6** or **Ctrl+L** for the library. It scans the download directory, completed destinations and the Anime directory on mounted USB drives. Videos at the USB root and one folder below are included. Use **F5** to rescan, **Enter** to open folders and play episodes, and **Esc** to return.
+
+Install mpv on PATH for playback. **V** switches between system defaults and the app profile. The latter uses six [Anime4K v4.0](https://github.com/bloc97/Anime4K) shaders, debanding, stereo audio and Turkish-first subtitles. In mpv, press **F2** to enable the chain and **F3** to disable it. Upscaling affects playback only. Linux uses VAAPI and other platforms use automatic hardware decoding. Shader licenses are included in each source file. Existing mpv and Haruna settings are untouched. User extensions such as uosc are not bundled.
 
 ## Install from main
 
@@ -66,7 +72,7 @@ Updates fast-forward a clean official main checkout. Opt in to updating on start
 
 ## Sources and limits
 
-Search Adonis Fansub, Anime Deposu, Internet Archive and Cinnet Fansub together in the Turkish catalog. The English index uses Internet Archive metadata. Turkish listings refresh about every two minutes and the English index every six hours. F5 bypasses the cache. A previous snapshot can be used during outages.
+One search combines Adonis Fansub, Anime Deposu, Anime İndir, Internet Archive and Cinnet Fansub. TR and EN are inferred from source or publisher labels. English matches include descriptions and subtitle groups. --en limits results to English. Additional Yandex listings are curated. Turkish listings refresh about every two minutes and the English index every six hours. F5 bypasses the cache. A previous snapshot can be used during outages.
 
 Title grouping and episode gaps are estimates. Source and filename labels cannot verify subtitles, audio, native 4K or HDR. F4 excludes unknown quality. FFprobe inspects selected local files only. Burned-in text is not detected. Matching sidecars such as video.en.srt are listed.
 

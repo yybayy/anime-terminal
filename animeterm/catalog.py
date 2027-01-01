@@ -8,9 +8,16 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .adonis import catalog, episodes, sources
-from .archive import EXTRA, english_index, extra_quality, extra_rows, extra_videos
+from .archive import (
+    EXTRA,
+    english_index,
+    expanded_index,
+    extra_quality,
+    extra_rows,
+    extra_videos,
+)
 from .core import CACHE_DIR, SITES, Anime, error, norm, provider, resolution, save_json
-from .depot import depo_catalog, depo_content, depo_view
+from .depot import depo_catalog, depo_content, depo_view, yandex_rows
 
 
 def catalog_changes(rows, site="adonis"):
@@ -87,6 +94,7 @@ def both_catalogs(force=False):
     # Share aliases between matching titles so English searches find both.
     aliases = {norm(a.title): (a.alt, a.terms) for a in loaded.get("adonis", [])}
     rows.extend(extra_rows())
+    rows.extend(yandex_rows())
     for a in rows:
         if norm(a.title) in aliases:
             alt, terms = aliases[norm(a.title)]
@@ -96,9 +104,44 @@ def both_catalogs(force=False):
     )
 
 
+def unified_catalog(force=False, english=False, partial=None):
+    loaders = [english_index, expanded_index]
+    if not english:
+        loaders.insert(0, both_catalogs)
+    replies = queue.Queue()
+
+    def load(index, func):
+        try:
+            result = func(force)
+        except Exception as exc:
+            result = [], error(exc)
+        replies.put((index, result))
+
+    for i, func in enumerate(loaders):
+        threading.Thread(target=load, args=(i, func), daemon=True).start()
+    results = {}
+    for _ in loaders:
+        i, results_for_source = replies.get()
+        results[i] = results_for_source
+        rows = {}
+        warnings = []
+        for n in sorted(results):
+            items, msg = results[n]
+            if msg:
+                warnings.append(msg)
+            for item in items:
+                rows.setdefault(item.url, item)
+        merged = sorted(rows.values(), key=lambda a: (norm(a.title), a.sub != "TR"))
+        if partial and merged and len(results) < len(loaders):
+            partial(merged)
+    return merged, " · ".join(warnings)
+
+
 def quality_worker(a, replies):
     try:
-        if provider(a) in EXTRA:
+        if provider(a) == "yandex":
+            result = resolution([a.terms])
+        elif provider(a) in EXTRA:
             result = extra_quality(extra_videos(a))
         elif provider(a) == "adonis":
             result = resolution(quality for _, quality, _ in sources(a))
@@ -119,8 +162,14 @@ def fetch_view(mode, anime, source, out, english=False, force=False):
     # replies cannot replace a different series or a newer selection.
     try:
         if mode == "catalog":
-            rows, warning = english_index(force) if english else both_catalogs(force)
+            rows, warning = unified_catalog(
+                force, english, lambda items: out.put(("partial", items, ""))
+            )
             out.put((mode, rows, warning))
+            return
+        elif provider(anime) == "yandex":
+            src = ("Yandex Disk", resolution([anime.terms]), anime.url)
+            out.put(("episodes", (src, episodes(src)), ""))
             return
         elif provider(anime) in EXTRA:
             videos = extra_videos(anime)
